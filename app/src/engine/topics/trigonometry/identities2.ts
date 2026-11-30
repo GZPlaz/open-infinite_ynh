@@ -164,7 +164,8 @@ export const verifyingIdentities = defineTopic({
     const proof = attempt('identity proof', () => randomProof(rng, difficulty, v), 4000);
     const lines = proof.chain.map((e) => tex(e, v));
     const [lhs, rhs] = [lines[0]!, lines[lines.length - 1]!];
-    const answer = m(`\\begin{aligned} & ${lhs} \\\\ ${lines.slice(1).map((l) => `&= ${l}`).join(' \\\\ ')} \\end{aligned}`);
+    // work on one side only: every line is (current form) = (untouched other side), ending with rhs = rhs
+    const answer = m(`\\begin{aligned} ${lines.map((l) => `${l} &= ${rhs}`).join(' \\\\ ')} \\end{aligned}`);
     return {
       question: m(`${lhs} = ${rhs}`),
       answer,

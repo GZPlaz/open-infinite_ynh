@@ -7,7 +7,9 @@
  * conjugate, …). The final expression and the start form the identity; the
  * walk read backwards is a step-by-step proof, each step naming its identity.
  */
+import { Frac } from '../../fraction';
 import type { Rng } from '../../rng';
+import { piTex } from './exact';
 
 export type Fn = 'sin' | 'cos' | 'tan' | 'cot' | 'sec' | 'csc';
 
@@ -16,7 +18,9 @@ export type E =
   | { k: 'f'; f: Fn; p: number; two: boolean }
   | { k: 's'; t: Term[] }
   | { k: 'p'; c: number; fs: E[] }
-  | { k: 'q'; n: E; d: E };
+  | { k: 'q'; n: E; d: E }
+  /** f(m·x + q·π/4): shifted, multiple (3x) or constant (m = 0) arguments. */
+  | { k: 'g'; f: 'sin' | 'cos' | 'tan'; m: number; q: number };
 
 export interface Term {
   neg: boolean;
@@ -28,6 +32,7 @@ export const F = (f: Fn, p = 1, two = false): E => ({ k: 'f', f, p, two });
 export const S = (...t: Array<[boolean, E]>): E => ({ k: 's', t: t.map(([neg, e]) => ({ neg, e })) });
 export const P = (c: number, ...fs: E[]): E => ({ k: 'p', c, fs });
 export const Q = (n: E, d: E): E => ({ k: 'q', n, d });
+export const G = (f: 'sin' | 'cos' | 'tan', m: number, q: number): E => ({ k: 'g', f, m, q });
 const plus = (e: E): [boolean, E] => [false, e];
 const minus = (e: E): [boolean, E] => [true, e];
 
@@ -38,6 +43,7 @@ export function norm(e: E): E {
   switch (e.k) {
     case 'n':
     case 'f':
+    case 'g':
       return e;
     case 'q': {
       const n = norm(e.n);
@@ -99,6 +105,14 @@ export function tex(e: E, v: string): string {
       return `\\${e.f}${e.p > 1 ? `^{${e.p}}` : ''} ${e.two ? `2${v}` : v}`;
     case 'q':
       return `\\frac{${tex(e.n, v)}}{${tex(e.d, v)}}`;
+    case 'g': {
+      const c = e.q === 0 ? '' : piTex(new Frac(Math.abs(e.q), 4));
+      if (e.m === 0) return `\\${e.f} ${c}`;
+      if (e.q === 0) return `\\${e.f} ${e.m}${v}`;
+      const mx = e.m === 1 ? v : `${e.m}${v}`;
+      const arg = e.m < 0 ? `${c} - ${Math.abs(e.m) === 1 ? '' : Math.abs(e.m)}${v}` : `${mx} ${e.q > 0 ? '+' : '-'} ${c}`;
+      return `\\${e.f}\\left(${arg}\\right)`;
+    }
     case 's':
       return e.t
         .map((t, i) => {
@@ -128,6 +142,10 @@ export function value(e: E, x: number): number {
       return FNV[e.f](e.two ? 2 * x : x) ** e.p;
     case 'q':
       return value(e.n, x) / value(e.d, x);
+    case 'g': {
+      const y = FNV[e.f](e.m * x + (e.q * Math.PI) / 4);
+      return Math.abs(y) < 1e-12 ? 0 : y;
+    }
     case 's':
       return e.t.reduce((s, t) => s + (t.neg ? -1 : 1) * value(t.e, x), 0);
     case 'p':
@@ -144,6 +162,8 @@ export function width(e: E): number {
       return 5 + (e.p > 1 ? 1 : 0) + (e.two ? 1 : 0);
     case 'q':
       return Math.max(width(e.n), width(e.d)) + 1;
+    case 'g':
+      return e.m === 0 || e.q === 0 ? 5 : 11;
     case 's':
       return e.t.reduce((s, t) => s + width(t.e) + (t.e.k === 's' ? 2 : 0), 0) + 3 * (e.t.length - 1) + (e.t[0]?.neg ? 1 : 0);
     case 'p':
@@ -197,13 +217,21 @@ export type RuleName =
   | 'mulConj'
   | 'cancel'
   | 'conjExpand'
-  | 'conjCollapse';
+  | 'conjCollapse'
+  | 'shift'
+  | 'tanShift'
+  | 'sum3'
+  | 'sum3Rev'
+  | 'diff2x';
 
 /** A rewrite of one node; `label` describes the step in proof direction (after → before). */
 interface Rewrite {
   e: E;
   label: string;
   rule: RuleName;
+  /** Two-step moves: the intermediate form, and the label of the step from it back to the original node. */
+  via?: E;
+  viaLabel?: string;
 }
 
 const isF = (e: E, f: Fn, p = 1, two = false) => e.k === 'f' && e.f === f && e.p === p && e.two === two;
@@ -214,9 +242,92 @@ const RECIPROCAL = 'Reciprocal identity';
 const PYTHAGOREAN = 'Pythagorean identity';
 const DOUBLE = 'Double-angle identity';
 
+const SUM = 'Angle-sum identity';
+const DIFF = 'Angle-difference identity';
+
+/** fn of the x-part: m = 1 plain, else the 2x / 3x forms. */
+const atX = (f: 'sin' | 'cos' | 'tan'): E => F(f);
+const at0 = (f: 'sin' | 'cos' | 'tan', q: number): E => G(f, 0, q);
+
+/**
+ * Expansion of h(m·x + q·π/4) with m = ±1 by the sum / difference formula, with
+ * the special angle kept as a constant factor: sin(x + π/2) = sin x cos π/2 + cos x sin π/2.
+ */
+function expandShift(h: 'sin' | 'cos' | 'tan', m: number, q: number): { e: E; label: string } {
+  // arg = A ± B
+  const plusSign = m > 0 ? q > 0 : false;
+  const xFirst = m > 0;
+  const c = Math.abs(q);
+  const A = (f: 'sin' | 'cos' | 'tan') => (xFirst ? atX(f) : at0(f, c));
+  const B = (f: 'sin' | 'cos' | 'tan') => (xFirst ? at0(f, c) : atX(f));
+  const label = plusSign ? SUM : DIFF;
+  if (h === 'sin') return { e: S(plus(P(1, A('sin'), B('cos'))), [!plusSign, P(1, A('cos'), B('sin'))]), label };
+  if (h === 'cos') return { e: S(plus(P(1, A('cos'), B('cos'))), [plusSign, P(1, A('sin'), B('sin'))]), label };
+  return { e: Q(S(plus(A('tan')), [!plusSign, B('tan')]), S(plus(N(1)), [plusSign, P(1, A('tan'), B('tan'))])), label };
+}
+
+/** Representations s·h(m·x + q·π/4) of a plain sin x, cos x or tan x (cofunction and special-angle identities). */
+function shiftForms(f: Fn): Array<{ h: 'sin' | 'cos' | 'tan'; m: number; q: number; neg: boolean }> {
+  if (f !== 'sin' && f !== 'cos' && f !== 'tan') return [];
+  const out: Array<{ h: 'sin' | 'cos' | 'tan'; m: number; q: number; neg: boolean }> = [];
+  const hs: Array<'sin' | 'cos' | 'tan'> = f === 'tan' ? ['tan'] : ['sin', 'cos'];
+  for (const h of hs)
+    for (const m of [1, -1])
+      for (const q of m > 0 ? [2, -2, 4, -4, 6] : [2, 4, 6])
+        for (const neg of [false]) {
+          if (h === 'tan' && Math.abs(q) % 4 !== 0) continue;
+          const g = G(h, m, q);
+          const ok = [0.31, 0.9, 1.7, 2.6, -0.8, 4.1].every((x) => {
+            const a = (neg ? -1 : 1) * value(g, x);
+            const b = value(F(f), x);
+            return Math.abs(a - b) < 1e-9 * Math.max(1, Math.abs(b));
+          });
+          if (ok) out.push({ h, m, q, neg });
+        }
+  return out;
+}
+
+/** The special values used, as TeX: `\cos \frac{\pi}{2} = 0, \sin \frac{\pi}{2} = 1`. */
+function specialValues(q: number, fns: Array<'sin' | 'cos' | 'tan'>, v: string): string {
+  return fns.map((f) => `${tex(at0(f, Math.abs(q)), v)} = ${Math.round(value(at0(f, Math.abs(q)), 0))}`).join(', ');
+}
+
 function rewrites(e: E, rng: Rng, v: string): Rewrite[] {
   const out: Rewrite[] = [];
   const add = (rule: RuleName, label: string, x: E) => out.push({ rule, label, e: x });
+  if (e.k === 'f' && !e.two && e.p === 1) {
+    for (const form of shiftForms(e.f)) {
+      const g = G(form.h, form.m, form.q);
+      const ex = expandShift(form.h, form.m, form.q);
+      const wrap = (x: E) => (form.neg ? S(minus(x)) : x);
+      out.push({
+        rule: 'shift',
+        label: ex.label,
+        e: wrap(g),
+        via: wrap(ex.e),
+        viaLabel: `Special angles: ${'$'}${specialValues(form.q, form.h === 'tan' ? ['tan'] : ['sin', 'cos'], v)}${'$'}`,
+      });
+    }
+    // sin x = sin(2x − x), cos x = cos(2x − x)
+    if (e.f === 'sin') add('diff2x', `${DIFF} with ${'$'}2${v} - ${v} = ${v}${'$'}`, S(plus(P(1, F('sin', 1, true), F('cos'))), minus(P(1, F('cos', 1, true), F('sin')))));
+    if (e.f === 'cos') add('diff2x', `${DIFF} with ${'$'}2${v} - ${v} = ${v}${'$'}`, S(plus(P(1, F('cos', 1, true), F('cos'))), plus(P(1, F('sin', 1, true), F('sin')))));
+  }
+  if (e.k === 'g' && e.m === 3 && e.q === 0 && e.f !== 'tan') {
+    // proof direction collapses sin 2x cos x + cos 2x sin x into sin 3x
+    if (e.f === 'sin') add('sum3', `${SUM} with ${'$'}2${v} + ${v} = 3${v}${'$'}`, S(plus(P(1, F('sin', 1, true), F('cos'))), plus(P(1, F('cos', 1, true), F('sin')))));
+    else add('sum3', `${SUM} with ${'$'}2${v} + ${v} = 3${v}${'$'}`, S(plus(P(1, F('cos', 1, true), F('cos'))), minus(P(1, F('sin', 1, true), F('sin')))));
+  }
+  // (1 + tan x)/(1 − tan x) = tan(x + π/4)
+  if (e.k === 'q' && e.n.k === 's' && e.d.k === 's' && e.n.t.length === 2 && e.d.t.length === 2) {
+    const [n0, n1] = e.n.t as [Term, Term];
+    const [d0, d1] = e.d.t as [Term, Term];
+    if (isOne(n0.e) && isOne(d0.e) && !n0.neg && !d0.neg && isF(n1.e, 'tan') && isF(d1.e, 'tan') && n1.neg !== d1.neg) {
+      // (1 + tan x)/(1 − tan x) = tan(x + π/4), (1 − tan x)/(1 + tan x) = tan(π/4 − x)
+      const m = n1.neg ? -1 : 1;
+      const ex = expandShift('tan', m, 1);
+      out.push({ rule: 'tanShift', label: ex.label, e: G('tan', m, 1), via: ex.e, viaLabel: `Special angle: ${'$'}${specialValues(1, ['tan'], v)}${'$'}` });
+    }
+  }
   if (e.k === 'f' && !e.two) {
     const p = e.p;
     if (e.f === 'tan') add('quotient', QUOTIENT, Q(F('sin', p), F('cos', p)));
@@ -391,6 +502,8 @@ const STARTS: Record<Level, E[]> = {
     Q(N(1), F('sin', 2)),
     Q(F('sin'), F('cos', 2)),
     P(1, F('tan', 2), F('cos', 2)),
+    Q(S(plus(N(1)), plus(F('tan'))), S(plus(N(1)), minus(F('tan')))),
+    Q(S(plus(N(1)), minus(F('tan'))), S(plus(N(1)), plus(F('tan')))),
   ],
   hard: [
     F('sin', 1, true),
@@ -405,21 +518,26 @@ const STARTS: Record<Level, E[]> = {
     Q(F('cos', 1, true), F('sin')),
     S(plus(F('sec')), plus(F('tan'))),
     S(plus(F('csc')), minus(F('cot'))),
+    Q(S(plus(N(1)), plus(F('tan'))), S(plus(N(1)), minus(F('tan')))),
+    S(plus(F('sin')), plus(F('cos'))),
   ],
 };
 
 const RULES: Record<Level, RuleName[]> = {
   easy: ['quotient', 'quotientRev', 'reciprocal', 'reciprocalRev', 'pyth', 'pythRev'],
   medium: ['quotient', 'quotientRev', 'reciprocal', 'reciprocalRev', 'pyth', 'pythRev', 'split', 'combine', 'distribute', 'mulBy', 'conjExpand', 'conjCollapse'],
-  hard: ['quotient', 'quotientRev', 'reciprocal', 'reciprocalRev', 'pyth', 'pythRev', 'split', 'combine', 'distribute', 'mulBy', 'mulConj', 'conjExpand', 'conjCollapse', 'double', 'doubleRev', 'one'],
+  hard: ['quotient', 'quotientRev', 'reciprocal', 'reciprocalRev', 'pyth', 'pythRev', 'split', 'combine', 'distribute', 'mulBy', 'mulConj', 'conjExpand', 'conjCollapse', 'double', 'doubleRev', 'one', 'shift', 'tanShift', 'sum3', 'diff2x'],
 };
+RULES.medium.push('shift', 'tanShift', 'diff2x');
+const SUM_RULES: RuleName[] = ['shift', 'tanShift', 'sum3', 'diff2x'];
 
 const MOVES: Record<Level, [number, number]> = { easy: [1, 2], medium: [3, 4], hard: [5, 7] };
-export const MAX_WIDTH = 24;
+/** Each answer line is `expression = other side`; this bounds their combined printed width. */
+export const MAX_LINE = 34;
 
 /** One random identity with its proof, or null if this walk got stuck. */
-export function randomProof(rng: Rng, level: Level, v: string): Proof | null {
-  const start = rng.pick(STARTS[level]);
+export function randomProof(rng: Rng, level: Level, v: string, startOverride?: E): Proof | null {
+  const start = startOverride ?? rng.pick(STARTS[level]);
   const moves = rng.int(...MOVES[level]);
   const exprs: E[] = [norm(start)];
   const steps: Array<{ label: string; from: E; to: E; rule: RuleName }> = [];
@@ -427,33 +545,61 @@ export function randomProof(rng: Rng, level: Level, v: string): Proof | null {
   const family = (r: RuleName) => r.replace(/Rev$/, '').replace(/^(conjExpand|conjCollapse)$/, 'conj');
   /** Sub-expressions produced by earlier moves, per identity family: never undo them later. */
   const produced = new Set<string>();
+  const limit = MAX_LINE - width(exprs[0]!) - 3;
+  // medium and hard proofs often feature an angle-sum / difference identity
+  const sumStart = start.k === 'g' || (start.k === 'q' && key(start).includes('\\tan'));
+  const wantSum = level !== 'easy' && (sumStart || rng.bool(0.5));
+  type Cand = { e: E; label: string; rule: RuleName; from: E; to: E; via?: E; viaLabel?: string; viaNode?: E };
   for (let i = 0; i < moves; i++) {
     const cur = exprs[exprs.length - 1]!;
-    const cands: Array<{ e: E; label: string; rule: RuleName; from: E; to: E }> = [];
+    const cands: Cand[] = [];
     for (const [path, node] of nodes(cur)) {
       for (const r of rewrites(node, rng, v)) {
         if (!allowed.has(r.rule)) continue;
-        // never immediately rewrite what the previous move produced with the same family of identity
+        // never undo what an earlier move produced with the same family of identity
         if (produced.has(`${family(r.rule)}|${key(node)}`)) continue;
         const next = norm(replace(cur, path, r.e));
         if (exprs.some((x) => same(x, next))) continue;
-        if (width(next) > MAX_WIDTH || !tidy(next)) continue;
-        cands.push({ e: next, label: r.label, rule: r.rule, from: norm(r.e), to: node });
+        if (width(next) > limit || !tidy(next)) continue;
+        let via: E | undefined;
+        if (r.via) {
+          via = norm(replace(cur, path, r.via));
+          if (width(via) > limit + 4 || exprs.some((x) => same(x, via!))) continue;
+        }
+        if (r.rule === 'shift' && steps.filter((s) => s.rule === 'shift').length >= (level === 'hard' ? 4 : 2)) continue;
+        cands.push({ e: next, label: r.label, rule: r.rule, from: norm(r.e), to: node, via, viaLabel: r.viaLabel, viaNode: r.via ? norm(r.via) : undefined });
       }
     }
-    if (cands.length === 0) return null;
+    if (cands.length === 0) {
+      // a stuck walk may still be long enough (the classic tan(x + π/4) proof has two steps)
+      const usedTan = steps.some((s) => s.rule === 'tanShift');
+      if (steps.length >= MOVES[level][0] - (usedTan && level === 'medium' ? 1 : 0)) break;
+      return null;
+    }
+    const sums = cands.filter((c) => SUM_RULES.includes(c.rule));
+    // without a planned angle-sum step, they stay occasional
+    if (!wantSum && sums.length && sums.length < cands.length && rng.bool(0.8)) cands.splice(0, cands.length, ...cands.filter((c) => !SUM_RULES.includes(c.rule)));
     // prefer moves that grow the expression, so the identity is not trivial
-    const growing = cands.filter((c) => width(c.e) >= width(cur));
-    const pick = rng.pick(growing.length && rng.bool(0.8) ? growing : cands);
-    exprs.push(pick.e);
-    steps.push({ label: pick.label, from: pick.from, to: pick.to, rule: pick.rule });
+    const growing = cands.filter((c) => width(c.e) >= width(cur) || SUM_RULES.includes(c.rule));
+    const usedSum = steps.some((s) => SUM_RULES.includes(s.rule));
+    const pick = wantSum && !usedSum && sums.length && (sumStart || rng.bool(0.7)) ? rng.pick(sums) : rng.pick(growing.length && rng.bool(0.8) ? growing : cands);
+    if (pick.via) {
+      exprs.push(pick.via);
+      steps.push({ label: pick.viaLabel!, from: pick.viaNode!, to: pick.to, rule: pick.rule });
+      exprs.push(pick.e);
+      steps.push({ label: pick.label, from: pick.from, to: pick.viaNode!, rule: pick.rule });
+    } else {
+      exprs.push(pick.e);
+      steps.push({ label: pick.label, from: pick.from, to: pick.to, rule: pick.rule });
+    }
     produced.add(`${family(pick.rule)}|${key(pick.from)}`);
   }
   const first = exprs[0]!;
   const last = exprs[exprs.length - 1]!;
   if (same(first, last) || width(last) < width(first) || visibleCommonFactor(last)) return null;
-  if (level === 'hard' && !steps.some((s) => ['double', 'doubleRev', 'mulConj', 'conjExpand', 'conjCollapse'].includes(s.rule))) return null;
-  if (level === 'medium' && !steps.some((s) => ['split', 'combine', 'distribute', 'mulBy', 'cancel', 'conjExpand', 'conjCollapse'].includes(s.rule))) return null;
+  if (wantSum && !steps.some((s) => SUM_RULES.includes(s.rule))) return null;
+  if (level === 'hard' && !steps.some((s) => ['double', 'doubleRev', 'mulConj', 'conjExpand', 'conjCollapse', ...SUM_RULES].includes(s.rule))) return null;
+  if (level === 'medium' && !steps.some((s) => ['split', 'combine', 'distribute', 'mulBy', 'cancel', 'conjExpand', 'conjCollapse', ...SUM_RULES].includes(s.rule))) return null;
   if (!equalNumerically(first, last)) throw new Error(`proof builder produced a false identity: ${key(last)} = ${key(first)}`);
   // proof direction: from the last (complicated) expression back to the start
   const chain = [...exprs].reverse();

@@ -644,15 +644,20 @@ Object.assign(VERIFIERS, {
     const a = onlyMath(p.answer);
     const mm = /^\\begin\{aligned\}([\s\S]*)\\end\{aligned\}$/.exec(a.trim());
     expect(mm, `aligned chain in ${a}`).toBeTruthy();
-    const lines = mm![1]!.split('\\\\').map((l) => l.replace(/&/g, '').trim());
+    const raw = mm![1]!.split('\\\\').map((l) => splitTop(l.replace(/&/g, ''), ['=']).parts.map((t) => t.trim()));
+    const lines = raw.map((l) => l.map(norm));
     expect(lines.length, 'proof has steps').toBeGreaterThanOrEqual(2);
-    expect(lines.slice(1).every((l) => l.startsWith('=')), `chain of equalities: ${a}`).toBe(true);
-    const exprs = lines.map((l, i) => (i === 0 ? l : l.slice(1).trim()));
-    const first = norm(exprs[0]!);
-    const last = norm(exprs.at(-1)!);
-    const [L, R] = sidesQ.map(norm);
-    expect((first === L && last === R) || (first === R && last === L), `proof must go from one side to the other: ${a}`).toBe(true);
-    for (let i = 1; i < exprs.length; i++) expect(agree(prep(exprs[i - 1]!), prep(exprs[i]!), v, pts, 12), `step ${exprs[i - 1]} = ${exprs[i]} is false`).toBe(true);
+    lines.forEach((l) => expect(l.length, `each line is one equation: ${a}`).toBe(2));
+    const [L, R] = sidesQ.map(norm) as [string, string];
+    const first = lines[0]!;
+    // either side of the question may be the one transformed
+    const keep = first[0] === L && first[1] === R ? 1 : first[0] === R && first[1] === L ? 1 : -1;
+    expect(keep, `first line must be the identity ${q}: ${a}`).toBe(1);
+    const other = first[1]!;
+    lines.forEach((l) => expect(l[1], `untouched side changed: ${a}`).toBe(other));
+    const last = lines.at(-1)!;
+    expect(last[0], `last line must read y = y: ${a}`).toBe(last[1]);
+    for (let i = 1; i < lines.length; i++) expect(agree(prep(raw[i - 1]![0]!), prep(raw[i]![0]!), v, pts, 12), `step ${raw[i - 1]![0]} = ${raw[i]![0]} is false`).toBe(true);
   },
 
   'trigonometry.vecMagDir'(p) {
