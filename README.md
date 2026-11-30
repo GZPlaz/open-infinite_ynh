@@ -248,7 +248,7 @@ Package tests:
 
 ## Releasing
 
-1. Bump `version` in `app/package.json` and push a tag `vX.Y.Z`, or create the release in the GitHub UI (which pushes the tag).
+1. Bump `version` in `app/package.json`, then push a tag `vX.Y.Z`, create the release in the GitHub UI (which pushes the tag), or run *Actions → Release → Run workflow* on the default branch with the new tag (the workflow creates the tag).
 2. `.github/workflows/release.yml` builds a reproducible `openinfinite-X.Y.Z.tar.gz` and attaches it to the release, creating the release if needed. It then points `manifest.toml` (and `manifest.json`) at the new archive and its sha256, on the default branch.
 
 If a release exists without its archive, run *Actions → Release → Run workflow* with its tag. `tools/build-release.sh --update-manifest` does the same build locally. The archive is byte-for-byte reproducible, so CI and local builds of the same commit share a checksum. The manifest also declares `autoupdate.strategy = "latest_github_release"` for the YunoHost catalog's auto-updater.

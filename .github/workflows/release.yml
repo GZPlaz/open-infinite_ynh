@@ -4,15 +4,16 @@ name: Release
 # attaches it to the GitHub release and points manifest.toml/.json at it.
 #
 # Runs when a vX.Y.Z tag is pushed — including when you create the release in
-# the GitHub UI — or by hand (Actions → Release → Run workflow) for a tag that
-# already exists, e.g. to attach a missing archive.
+# the GitHub UI — or by hand (Actions → Release → Run workflow). By hand, an
+# existing tag is rebuilt (e.g. to attach a missing archive); a new tag is
+# created on the commit the workflow is run from.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to build and attach the archive to (e.g. v0.1.0)
+        description: Tag to release (e.g. v0.4.0); created on the selected branch if it does not exist
         required: true
 
 permissions:
@@ -28,8 +29,17 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
+      - name: Check out the tag (creating it on this commit if needed)
+        run: |
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git checkout -q "$TAG"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "OpenInfinite $TAG"
+            git push origin "refs/tags/$TAG"
+          fi
       - uses: actions/setup-node@v5
         with:
           node-version: 22.22.0
