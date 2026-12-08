@@ -6,7 +6,7 @@
         "en": "Printable math worksheets with answer keys, generated in the browser",
         "fr": "Fiches d'exercices de maths imprimables avec corrigés, générées dans le navigateur"
     },
-    "version": "0.4.0~ynh1",
+    "version": "0.5.0~ynh1",
     "maintainers": [],
     "upstream": {
         "license": "MIT",
@@ -57,8 +57,8 @@
     "resources": {
         "sources": {
             "main": {
-                "url": "https://github.com/GZPlaz/open-infinite_ynh/releases/download/v0.4.0/openinfinite-0.4.0.tar.gz",
-                "sha256": "802d1ddb79b621fee60d4af4d073a174b30949d3765cfcc4aa1a6e6d0cd262a8",
+                "url": "https://github.com/GZPlaz/open-infinite_ynh/releases/download/v0.5.0/openinfinite-0.5.0.tar.gz",
+                "sha256": "1801ae46cd817643a3070a48c1a8e7d86bfb7a03fc55d4d96b28d36ae6a14585",
                 "autoupdate": {
                     "strategy": "latest_github_release",
                     "asset": "^openinfinite-.*\\.tar\\.gz$"
