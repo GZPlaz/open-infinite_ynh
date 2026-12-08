@@ -6,6 +6,7 @@
  * generated from, so changing a section's settings re-derives the same slots
  * deterministically, and a saved JSON file reproduces the worksheet exactly.
  */
+import { defaultBranding, type Branding, type EmbeddedImage } from './branding';
 import type { Diagram } from './diagram';
 import { instructionFor, resolveOptions } from './generator';
 import { hashSeed, randomSeed, Rng } from './rng';
@@ -17,6 +18,41 @@ export type Spacing = 'none' | 'small' | 'medium' | 'large' | 'xlarge';
 export type Columns = 1 | 2 | 3;
 export type Paper = 'letter' | 'a4';
 export type FontSize = 'small' | 'normal' | 'large';
+
+/** Which area a document belongs to: the topic generator or the hand-written test builder. */
+export type DocKind = 'generator' | 'test';
+
+/** Question types of the test builder (absent on generated problems). */
+export type QuestionType = 'mc' | 'tf' | 'short' | 'fill' | 'match' | 'essay' | 'info';
+
+/** Non-numbered blocks: instructions, a heading, or a reading passage/source. */
+export type InfoStyle = 'text' | 'heading' | 'passage';
+
+export type ImageSize = 'small' | 'medium' | 'large' | 'full';
+
+export interface QuestionImage extends EmbeddedImage {
+  alt: string;
+  size: ImageSize;
+}
+
+export interface MatchPair {
+  /** Prompt in the numbered left column; empty = an extra (distractor) answer on the right only. */
+  left: RichText;
+  right: RichText;
+}
+
+export type TestSubject = 'math' | 'ela' | 'science' | 'social';
+export type TestVersion = 'A' | 'B' | 'C' | 'D';
+
+export interface TestSettings {
+  subject: TestSubject;
+  /** Print each question's points and the total. */
+  showPoints: boolean;
+  /** Version letter; B–D shuffle question order (if enabled) and choice order. */
+  version: TestVersion;
+  /** In versions B–D, also shuffle question order (within each run between passages/headings). */
+  shuffleQuestions: boolean;
+}
 
 export interface ProblemInstance {
   uid: string;
@@ -34,6 +70,28 @@ export interface ProblemInstance {
   workspace?: RichText;
   /** Set once a teacher edits the problem by hand; edited problems survive setting changes. */
   edited?: boolean;
+
+  // ---- test builder (hand-written questions) ----
+  /** Question type; set on every test-builder question, absent on generated problems. */
+  type?: QuestionType;
+  points?: number;
+  image?: QuestionImage;
+  /** Shown under the answer in the key. */
+  explanation?: RichText;
+  /** Answer lines (short answer, essay). */
+  lines?: number;
+  /** Matching pairs (type 'match'). */
+  pairs?: MatchPair[];
+  /** Shuffle the choices (mc) or the right-hand column (match) when printing. */
+  shuffle?: boolean;
+  /** Info blocks: how the text is shown. */
+  infoStyle?: InfoStyle;
+  /** Info blocks: optional title of a passage. */
+  title?: RichText;
+  /** Passages: print line numbers (every fifth line). */
+  lineNumbers?: boolean;
+  /** Presentation only (never saved): display order of the right-hand matching column. */
+  matchOrder?: number[];
 }
 
 export interface Section {
@@ -46,6 +104,8 @@ export interface Section {
   instruction: string;
   /** True once the instruction was edited by hand (then it no longer follows the options). */
   customInstruction?: boolean;
+  /** Test builder: section heading, e.g. "Part A — Vocabulary" (instructions go in `instruction`). */
+  title?: string;
   problems: ProblemInstance[];
 }
 
@@ -68,12 +128,18 @@ export interface Layout {
 export interface Worksheet {
   format: 'openinfinite-worksheet';
   version: 1;
+  /** Files saved before the test builder existed have no kind and are generator worksheets. */
+  kind: DocKind;
   title: string;
   /** Optional second header line (teacher, class, school…). */
   subtitle: string;
   seed: number;
   header: HeaderFields;
   layout: Layout;
+  /** Page style (both areas). */
+  branding: Branding;
+  /** Test builder settings (kind 'test' only). */
+  test?: TestSettings;
   sections: Section[];
 }
 
@@ -89,11 +155,13 @@ export function emptyWorksheet(seed = randomSeed()): Worksheet {
   return {
     format: 'openinfinite-worksheet',
     version: 1,
+    kind: 'generator',
     title: 'Practice Worksheet',
     subtitle: '',
     seed,
     header: { name: true, date: true, period: true, score: false },
     layout: { columns: 2, spacing: 'medium', paper: 'letter', fontSize: 'normal', footer: true },
+    branding: defaultBranding(),
     sections: [],
   };
 }
@@ -262,11 +330,16 @@ export function moveItem<T>(items: readonly T[], from: number, to: number): T[] 
   return out;
 }
 
-/** Every problem in display order with its global 1-based number. */
+/** Info blocks (instructions, headings, passages) take no number. */
+export function isNumbered(p: ProblemInstance): boolean {
+  return p.type !== 'info';
+}
+
+/** Every problem in display order with its global 1-based number (0 for unnumbered info blocks). */
 export function numbered(ws: Worksheet): Array<{ section: Section; problem: ProblemInstance; number: number }> {
   const out: Array<{ section: Section; problem: ProblemInstance; number: number }> = [];
   let n = 1;
-  for (const section of ws.sections) for (const problem of section.problems) out.push({ section, problem, number: n++ });
+  for (const section of ws.sections) for (const problem of section.problems) out.push({ section, problem, number: isNumbered(problem) ? n++ : 0 });
   return out;
 }
 
