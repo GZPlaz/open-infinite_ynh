@@ -9,7 +9,7 @@
  */
 import { Frac } from '../../fraction';
 import type { Rng } from '../../rng';
-import { piTex } from './exact';
+import { cosExact, Exact, piTex, sinExact, trigExact } from './exact';
 
 export type Fn = 'sin' | 'cos' | 'tan' | 'cot' | 'sec' | 'csc';
 
@@ -19,8 +19,10 @@ export type E =
   | { k: 's'; t: Term[] }
   | { k: 'p'; c: number; fs: E[] }
   | { k: 'q'; n: E; d: E }
-  /** f(m·x + q·π/4): shifted, multiple (3x) or constant (m = 0) arguments. */
-  | { k: 'g'; f: 'sin' | 'cos' | 'tan'; m: number; q: number };
+  /** f(m·x + q·π/12): shifted, multiple (3x) or constant (m = 0) arguments. */
+  | { k: 'g'; f: 'sin' | 'cos' | 'tan'; m: number; q: number }
+  /** A constant p/q·√r coefficient (simplified radical form). */
+  | { k: 'r'; c: Exact };
 
 export interface Term {
   neg: boolean;
@@ -33,6 +35,7 @@ export const S = (...t: Array<[boolean, E]>): E => ({ k: 's', t: t.map(([neg, e]
 export const P = (c: number, ...fs: E[]): E => ({ k: 'p', c, fs });
 export const Q = (n: E, d: E): E => ({ k: 'q', n, d });
 export const G = (f: 'sin' | 'cos' | 'tan', m: number, q: number): E => ({ k: 'g', f, m, q });
+export const R = (c: Exact): E => ({ k: 'r', c });
 const plus = (e: E): [boolean, E] => [false, e];
 const minus = (e: E): [boolean, E] => [true, e];
 
@@ -45,6 +48,8 @@ export function norm(e: E): E {
     case 'f':
     case 'g':
       return e;
+    case 'r':
+      return e.c.isRational() && e.c.rational().isInt() ? N(e.c.rational().n) : e;
     case 'q': {
       const n = norm(e.n);
       const d = norm(e.d);
@@ -57,18 +62,26 @@ export function norm(e: E): E {
     case 's': {
       const out: Term[] = [];
       for (const t of e.t) {
-        const x = norm(t.e);
-        if (x.k === 's') x.t.forEach((u) => out.push({ neg: u.neg !== t.neg, e: u.e }));
-        else out.push({ neg: t.neg, e: x });
+        let x = norm(t.e);
+        let neg = t.neg;
+        // a negative coefficient becomes a minus sign
+        if (x.k === 'n' && x.v < 0) {
+          x = N(-x.v);
+          neg = !neg;
+        }
+        if (x.k === 's') x.t.forEach((u) => out.push({ neg: u.neg !== neg, e: u.e }));
+        else out.push({ neg, e: x });
       }
       if (out.length === 1 && !out[0]!.neg) return out[0]!.e;
       return { k: 's', t: out };
     }
     case 'p': {
       let c = e.c;
+      let rc = Exact.ONE;
       const fs: E[] = [];
       const push = (x: E) => {
         if (x.k === 'n') c *= x.v;
+        else if (x.k === 'r') rc = rc.mul(x.c);
         else if (x.k === 'p') {
           c *= x.c;
           x.fs.forEach(push);
@@ -81,6 +94,15 @@ export function norm(e: E): E {
         } else fs.push(x);
       };
       e.fs.map(norm).forEach(push);
+      // fold the numeric coefficient: an integer stays c, a radical or fraction becomes a leading r factor
+      const coef = rc.scale(c);
+      if (coef.isZero()) return N(0);
+      if (coef.value < 0) return norm(S(minus(P(1, R(coef.neg()), ...fs))));
+      if (coef.isRational() && coef.rational().isInt()) c = coef.rational().n;
+      else {
+        c = 1;
+        fs.unshift(R(coef));
+      }
       // a product containing fractions is written as one fraction
       const qi = fs.findIndex((x) => x.k === 'q');
       if (qi >= 0) {
@@ -90,7 +112,7 @@ export function norm(e: E): E {
       if (fs.length === 0) return N(c);
       if (c === 1 && fs.length === 1) return fs[0]!;
       // functions first, then sums and fractions
-      const rank = (x: E) => (x.k === 'f' ? 0 : x.k === 's' ? 1 : 2);
+      const rank = (x: E) => (x.k === 'r' ? -1 : x.k === 'f' ? 0 : x.k === 's' ? 1 : 2);
       fs.sort((a, b) => rank(a) - rank(b));
       return { k: 'p', c, fs };
     }
@@ -105,8 +127,10 @@ export function tex(e: E, v: string): string {
       return `\\${e.f}${e.p > 1 ? `^{${e.p}}` : ''} ${e.two ? `2${v}` : v}`;
     case 'q':
       return `\\frac{${tex(e.n, v)}}{${tex(e.d, v)}}`;
+    case 'r':
+      return e.c.toTex();
     case 'g': {
-      const c = e.q === 0 ? '' : piTex(new Frac(Math.abs(e.q), 4));
+      const c = e.q === 0 ? '' : piTex(new Frac(Math.abs(e.q), 12));
       if (e.m === 0) return `\\${e.f} ${c}`;
       if (e.q === 0) return `\\${e.f} ${e.m}${v}`;
       const mx = e.m === 1 ? v : `${e.m}${v}`;
@@ -142,8 +166,10 @@ export function value(e: E, x: number): number {
       return FNV[e.f](e.two ? 2 * x : x) ** e.p;
     case 'q':
       return value(e.n, x) / value(e.d, x);
+    case 'r':
+      return e.c.value;
     case 'g': {
-      const y = FNV[e.f](e.m * x + (e.q * Math.PI) / 4);
+      const y = FNV[e.f](e.m * x + (e.q * Math.PI) / 12);
       return Math.abs(y) < 1e-12 ? 0 : y;
     }
     case 's':
@@ -164,6 +190,8 @@ export function width(e: E): number {
       return Math.max(width(e.n), width(e.d)) + 1;
     case 'g':
       return e.m === 0 || e.q === 0 ? 5 : 11;
+    case 'r':
+      return e.c.toTex().includes('sqrt') ? 2 : e.c.toTex().includes('frac') ? 1 : e.c.toTex().length;
     case 's':
       return e.t.reduce((s, t) => s + width(t.e) + (t.e.k === 's' ? 2 : 0), 0) + 3 * (e.t.length - 1) + (e.t[0]?.neg ? 1 : 0);
     case 'p':
@@ -222,16 +250,24 @@ export type RuleName =
   | 'tanShift'
   | 'sum3'
   | 'sum3Rev'
-  | 'diff2x';
+  | 'diff2x'
+  | 'pairShift'
+  | 'cofunc';
 
 /** A rewrite of one node; `label` describes the step in proof direction (after → before). */
 interface Rewrite {
   e: E;
   label: string;
   rule: RuleName;
-  /** Two-step moves: the intermediate form, and the label of the step from it back to the original node. */
-  via?: E;
-  viaLabel?: string;
+  /**
+   * Multi-line moves: intermediate forms in walk order (from the original node
+   * towards `e`), each with the label of the proof step from it back to the form before.
+   */
+  vias?: Array<{ e: E; label: string }>;
+  /** Only valid where a leading minus sign reads cleanly (a term of a sum, a numerator, the whole side). */
+  signed?: boolean;
+  /** A shorter version of another rewrite (special values used in the same step); used when the long one is too wide. */
+  compact?: boolean;
 }
 
 const isF = (e: E, f: Fn, p = 1, two = false) => e.k === 'f' && e.f === f && e.p === p && e.two === two;
@@ -273,9 +309,9 @@ function shiftForms(f: Fn): Array<{ h: 'sin' | 'cos' | 'tan'; m: number; q: numb
   const hs: Array<'sin' | 'cos' | 'tan'> = f === 'tan' ? ['tan'] : ['sin', 'cos'];
   for (const h of hs)
     for (const m of [1, -1])
-      for (const q of m > 0 ? [2, -2, 4, -4, 6] : [2, 4, 6])
-        for (const neg of [false]) {
-          if (h === 'tan' && Math.abs(q) % 4 !== 0) continue;
+      for (const q of m > 0 ? [6, -6, 12, -12, 18] : [6, 12, 18])
+        for (const neg of [false, true]) {
+          if (h === 'tan' && Math.abs(q) % 12 !== 0) continue;
           const g = G(h, m, q);
           const ok = [0.31, 0.9, 1.7, 2.6, -0.8, 4.1].every((x) => {
             const a = (neg ? -1 : 1) * value(g, x);
@@ -289,12 +325,113 @@ function shiftForms(f: Fn): Array<{ h: 'sin' | 'cos' | 'tan'; m: number; q: numb
 
 /** The special values used, as TeX: `\cos \frac{\pi}{2} = 0, \sin \frac{\pi}{2} = 1`. */
 function specialValues(q: number, fns: Array<'sin' | 'cos' | 'tan'>, v: string): string {
-  return fns.map((f) => `${tex(at0(f, Math.abs(q)), v)} = ${Math.round(value(at0(f, Math.abs(q)), 0))}`).join(', ');
+  return fns.map((f) => `${tex(at0(f, Math.abs(q)), v)} = ${trigExact(f, Math.abs(q) * 15)!.toTex()}`).join(', ');
 }
+
+/** h(m·x + q·π/12) written as a·sin x + b·cos x with exact (radical) coefficients. */
+function radicalForm(h: 'sin' | 'cos', m: number, q: number): E {
+  const deg = q * 15;
+  const sc = sinExact(deg);
+  const cc = cosExact(deg);
+  // [coefficient, function] in the order of the expanded formula
+  let terms: Array<[Exact, Fn]>;
+  if (m > 0) terms = h === 'sin' ? [[cc, 'sin'], [sc, 'cos']] : [[cc, 'cos'], [sc.neg(), 'sin']];
+  else terms = h === 'sin' ? [[sc, 'cos'], [cc.neg(), 'sin']] : [[cc, 'cos'], [sc, 'sin']];
+  const kept = terms.filter(([c]) => !c.isZero());
+  return norm({ k: 's', t: kept.map(([c, f]) => ({ neg: c.value < 0, e: P(1, R(c.value < 0 ? c.neg() : c), F(f)) })) });
+}
+
+interface GForm {
+  h: 'sin' | 'cos';
+  m: number;
+  q: number;
+}
+const RAD_FORMS: GForm[] = [];
+for (const h of ['sin', 'cos'] as const) {
+  for (const q of [2, 3, 4, -2, -3, -4]) RAD_FORMS.push({ h, m: 1, q });
+  for (const q of [2, 3, 4]) RAD_FORMS.push({ h, m: -1, q });
+}
+
+/** ±A ± B = k·T with A, B shifted by π/6, π/4 or π/3 (k = 1, √2, √3). */
+interface Pair {
+  a: GForm;
+  b: GForm;
+  negA: boolean;
+  negB: boolean;
+}
+const PAIR_CACHE = new Map<string, Pair[]>();
+function pairsFor(t: 'sin' | 'cos', k: Exact): Pair[] {
+  const id = `${t}|${k.toTex()}`;
+  const hit = PAIR_CACHE.get(id);
+  if (hit) return hit;
+  const xs = [0.31, 0.9, 1.7, 2.6, -0.8, 4.1];
+  const val = (f: GForm, x: number) => value(G(f.h, f.m, f.q), x);
+  const out: Pair[] = [];
+  for (let i = 0; i < RAD_FORMS.length; i++)
+    for (let j = i + 1; j < RAD_FORMS.length; j++)
+      for (const negA of [false, true])
+        for (const negB of [false, true]) {
+          if (negA && negB) continue;
+          const a = RAD_FORMS[i]!;
+          const b = RAD_FORMS[j]!;
+          if (Math.abs(a.q) !== Math.abs(b.q)) continue;
+          const ok = xs.every((x) => Math.abs((negA ? -1 : 1) * val(a, x) + (negB ? -1 : 1) * val(b, x) - k.value * FNV[t](x)) < 1e-9);
+          if (ok) out.push({ a, b, negA, negB });
+        }
+  PAIR_CACHE.set(id, out);
+  return out;
+}
+
+const RAD_KS = [Exact.ONE, Exact.of(1, 2), Exact.of(1, 3)];
 
 function rewrites(e: E, rng: Rng, v: string): Rewrite[] {
   const out: Rewrite[] = [];
   const add = (rule: RuleName, label: string, x: E) => out.push({ rule, label, e: x });
+  // sin x or cos x (possibly times √2 or √3) as a sum or difference of two shifted functions
+  const radTarget = (x: E): { t: 'sin' | 'cos'; k: Exact } | null => {
+    if (x.k === 'f' && !x.two && x.p === 1 && (x.f === 'sin' || x.f === 'cos')) return { t: x.f, k: Exact.ONE };
+    if (x.k === 'p' && x.c === 1 && x.fs.length === 2 && x.fs[0]!.k === 'r' && isF(x.fs[1]!, 'sin') !== isF(x.fs[1]!, 'cos')) {
+      const f = x.fs[1] as Extract<E, { k: 'f' }>;
+      return { t: f.f as 'sin' | 'cos', k: (x.fs[0] as Extract<E, { k: 'r' }>).c };
+    }
+    return null;
+  };
+  const rt = radTarget(e);
+  if (rt && RAD_KS.some((k) => k.eq(rt.k))) {
+    for (const pr of pairsFor(rt.t, rt.k)) {
+      const ga = G(pr.a.h, pr.a.m, pr.a.q);
+      const gb = G(pr.b.h, pr.b.m, pr.b.q);
+      const ra = radicalForm(pr.a.h, pr.a.m, pr.a.q);
+      const rb = radicalForm(pr.b.h, pr.b.m, pr.b.q);
+      const ca = expandShift(pr.a.h, pr.a.m, pr.a.q);
+      const cb = expandShift(pr.b.h, pr.b.m, pr.b.q);
+      const two = (x: E, y: E) => ({ k: 's', t: [{ neg: pr.negA, e: x }, { neg: pr.negB, e: y }] }) as E;
+      const vals = (f: GForm) => `${'$'}${specialValues(f.q, ['sin', 'cos'], v)}${'$'}`;
+      // walk order: k·T ← rad A + rad B ← rad A + const B ← rad A + B ← const A + B ← A + B
+      out.push({
+        rule: 'pairShift',
+        label: ca.label,
+        e: two(ga, gb),
+        vias: [
+          { e: two(ra, rb), label: 'Combine like terms' },
+          { e: two(ra, cb.e), label: `Special angles: ${vals(pr.b)}` },
+          { e: two(ra, gb), label: cb.label },
+          { e: two(ca.e, gb), label: `Special angles: ${vals(pr.a)}` },
+        ],
+      });
+      // the same proof with each expansion and its special values in one step (for narrow lines)
+      out.push({
+        rule: 'pairShift',
+        label: `${ca.label}: ${'$'}${tex(ga, v)} = ${tex(ca.e, v)}${'$'}, with ${vals(pr.a)}`,
+        e: two(ga, gb),
+        vias: [
+          { e: two(ra, rb), label: 'Combine like terms' },
+          { e: two(ra, gb), label: `${cb.label}: ${'$'}${tex(gb, v)} = ${tex(cb.e, v)}${'$'}, with ${vals(pr.b)}` },
+        ],
+        compact: true,
+      });
+    }
+  }
   if (e.k === 'f' && !e.two && e.p === 1) {
     for (const form of shiftForms(e.f)) {
       const g = G(form.h, form.m, form.q);
@@ -304,13 +441,18 @@ function rewrites(e: E, rng: Rng, v: string): Rewrite[] {
         rule: 'shift',
         label: ex.label,
         e: wrap(g),
-        via: wrap(ex.e),
-        viaLabel: `Special angles: ${'$'}${specialValues(form.q, form.h === 'tan' ? ['tan'] : ['sin', 'cos'], v)}${'$'}`,
+        vias: [{ e: wrap(ex.e), label: `Special angles: ${'$'}${specialValues(form.q, form.h === 'tan' ? ['tan'] : ['sin', 'cos'], v)}${'$'}` }],
+        signed: form.neg,
       });
     }
     // sin x = sin(2x − x), cos x = cos(2x − x)
     if (e.f === 'sin') add('diff2x', `${DIFF} with ${'$'}2${v} - ${v} = ${v}${'$'}`, S(plus(P(1, F('sin', 1, true), F('cos'))), minus(P(1, F('cos', 1, true), F('sin')))));
     if (e.f === 'cos') add('diff2x', `${DIFF} with ${'$'}2${v} - ${v} = ${v}${'$'}`, S(plus(P(1, F('cos', 1, true), F('cos'))), plus(P(1, F('sin', 1, true), F('sin')))));
+  }
+  // cofunction identities on shifted arguments: sin(x + π/3) = cos(π/6 − x), cos(π/4 − x) = sin(x + π/4)
+  if (e.k === 'g' && e.f !== 'tan' && Math.abs(e.m) === 1 && e.q !== 0 && e.q % 6 !== 0 && (e.m === 1 ? e.q < 6 : e.q > 0 && e.q < 6)) {
+    const other = e.f === 'sin' ? 'cos' : 'sin';
+    add('cofunc', 'Cofunction identity', G(other, -e.m, 6 - e.q));
   }
   if (e.k === 'g' && e.m === 3 && e.q === 0 && e.f !== 'tan') {
     // proof direction collapses sin 2x cos x + cos 2x sin x into sin 3x
@@ -324,8 +466,8 @@ function rewrites(e: E, rng: Rng, v: string): Rewrite[] {
     if (isOne(n0.e) && isOne(d0.e) && !n0.neg && !d0.neg && isF(n1.e, 'tan') && isF(d1.e, 'tan') && n1.neg !== d1.neg) {
       // (1 + tan x)/(1 − tan x) = tan(x + π/4), (1 − tan x)/(1 + tan x) = tan(π/4 − x)
       const m = n1.neg ? -1 : 1;
-      const ex = expandShift('tan', m, 1);
-      out.push({ rule: 'tanShift', label: ex.label, e: G('tan', m, 1), via: ex.e, viaLabel: `Special angle: ${'$'}${specialValues(1, ['tan'], v)}${'$'}` });
+      const ex = expandShift('tan', m, 3);
+      out.push({ rule: 'tanShift', label: ex.label, e: G('tan', m, 3), vias: [{ e: ex.e, label: `Special angle: ${'$'}${specialValues(3, ['tan'], v)}${'$'}` }] });
     }
   }
   if (e.k === 'f' && !e.two) {
@@ -504,6 +646,10 @@ const STARTS: Record<Level, E[]> = {
     P(1, F('tan', 2), F('cos', 2)),
     Q(S(plus(N(1)), plus(F('tan'))), S(plus(N(1)), minus(F('tan')))),
     Q(S(plus(N(1)), minus(F('tan'))), S(plus(N(1)), plus(F('tan')))),
+    P(1, R(Exact.of(1, 3)), F('sin')),
+    P(1, R(Exact.of(1, 3)), F('cos')),
+    P(1, R(Exact.of(1, 2)), F('sin')),
+    P(1, R(Exact.of(1, 2)), F('cos')),
   ],
   hard: [
     F('sin', 1, true),
@@ -520,6 +666,12 @@ const STARTS: Record<Level, E[]> = {
     S(plus(F('csc')), minus(F('cot'))),
     Q(S(plus(N(1)), plus(F('tan'))), S(plus(N(1)), minus(F('tan')))),
     S(plus(F('sin')), plus(F('cos'))),
+    P(1, R(Exact.of(1, 3)), F('sin')),
+    P(1, R(Exact.of(1, 3)), F('cos')),
+    P(1, R(Exact.of(1, 2)), F('sin')),
+    Q(P(1, R(Exact.of(1, 3)), F('sin')), F('cos')),
+    Q(P(1, R(Exact.of(1, 2)), F('cos')), F('sin')),
+    P(1, R(Exact.of(1, 3)), F('sin'), F('cos')),
   ],
 };
 
@@ -528,12 +680,13 @@ const RULES: Record<Level, RuleName[]> = {
   medium: ['quotient', 'quotientRev', 'reciprocal', 'reciprocalRev', 'pyth', 'pythRev', 'split', 'combine', 'distribute', 'mulBy', 'conjExpand', 'conjCollapse'],
   hard: ['quotient', 'quotientRev', 'reciprocal', 'reciprocalRev', 'pyth', 'pythRev', 'split', 'combine', 'distribute', 'mulBy', 'mulConj', 'conjExpand', 'conjCollapse', 'double', 'doubleRev', 'one', 'shift', 'tanShift', 'sum3', 'diff2x'],
 };
-RULES.medium.push('shift', 'tanShift', 'diff2x');
-const SUM_RULES: RuleName[] = ['shift', 'tanShift', 'sum3', 'diff2x'];
+RULES.medium.push('shift', 'tanShift', 'diff2x', 'pairShift', 'cofunc');
+RULES.hard.push('pairShift', 'cofunc');
+const SUM_RULES: RuleName[] = ['shift', 'tanShift', 'sum3', 'diff2x', 'pairShift'];
 
 const MOVES: Record<Level, [number, number]> = { easy: [1, 2], medium: [3, 4], hard: [5, 7] };
 /** Each answer line is `expression = other side`; this bounds their combined printed width. */
-export const MAX_LINE = 34;
+export const MAX_LINE = 38;
 
 /** One random identity with its proof, or null if this walk got stuck. */
 export function randomProof(rng: Rng, level: Level, v: string, startOverride?: E): Proof | null {
@@ -549,27 +702,36 @@ export function randomProof(rng: Rng, level: Level, v: string, startOverride?: E
   // medium and hard proofs often feature an angle-sum / difference identity
   const sumStart = start.k === 'g' || (start.k === 'q' && key(start).includes('\\tan'));
   const wantSum = level !== 'easy' && (sumStart || rng.bool(0.5));
-  type Cand = { e: E; label: string; rule: RuleName; from: E; to: E; via?: E; viaLabel?: string; viaNode?: E };
+  // medium and hard proofs regularly use a π/6, π/4 or π/3 pair of angle-sum identities
+  const wantRad = level !== 'easy' && rng.bool(0.45);
+  type Cand = { e: E; label: string; rule: RuleName; from: E; to: E; vias: Array<{ e: E; node: E; label: string }>; compact: boolean };
+  const parentOK = (cur: E, path: Path) => {
+    if (path.length === 0) return true;
+    const parent = nodes(cur).find(([pp]) => pp.length === path.length - 1 && pp.every((x, i) => x === path[i]))?.[1];
+    return parent?.k === 's' || (parent?.k === 'q' && path[path.length - 1] === 0);
+  };
   for (let i = 0; i < moves; i++) {
     const cur = exprs[exprs.length - 1]!;
-    const cands: Cand[] = [];
+    let cands: Cand[] = [];
     for (const [path, node] of nodes(cur)) {
       for (const r of rewrites(node, rng, v)) {
         if (!allowed.has(r.rule)) continue;
+        if (r.signed && !parentOK(cur, path)) continue;
         // never undo what an earlier move produced with the same family of identity
         if (produced.has(`${family(r.rule)}|${key(node)}`)) continue;
         const next = norm(replace(cur, path, r.e));
         if (exprs.some((x) => same(x, next))) continue;
         if (width(next) > limit || !tidy(next)) continue;
-        let via: E | undefined;
-        if (r.via) {
-          via = norm(replace(cur, path, r.via));
-          if (width(via) > limit + 4 || exprs.some((x) => same(x, via!))) continue;
-        }
+        const vias = (r.vias ?? []).map((x) => ({ e: norm(replace(cur, path, x.e)), node: norm(x.e), label: x.label }));
+        // intermediate lines may run a little longer (radical coefficients print narrower than estimated)
+        if (vias.some((x) => width(x.e) > limit + (r.rule === 'pairShift' ? 8 : 4) || exprs.some((y) => same(y, x.e)))) continue;
         if (r.rule === 'shift' && steps.filter((s) => s.rule === 'shift').length >= (level === 'hard' ? 4 : 2)) continue;
-        cands.push({ e: next, label: r.label, rule: r.rule, from: norm(r.e), to: node, via, viaLabel: r.viaLabel, viaNode: r.via ? norm(r.via) : undefined });
+        if (r.rule === 'pairShift' && steps.some((s) => s.rule === 'pairShift')) continue;
+        cands.push({ e: next, label: r.label, rule: r.rule, from: norm(r.e), to: node, vias, compact: r.compact === true });
       }
     }
+    // prefer the long form of a proof step when it fits
+    cands = cands.filter((c) => !c.compact || !cands.some((d) => !d.compact && d.rule === c.rule && same(d.e, c.e)));
     if (cands.length === 0) {
       // a stuck walk may still be long enough (the classic tan(x + π/4) proof has two steps)
       const usedTan = steps.some((s) => s.rule === 'tanShift');
@@ -577,27 +739,35 @@ export function randomProof(rng: Rng, level: Level, v: string, startOverride?: E
       return null;
     }
     const sums = cands.filter((c) => SUM_RULES.includes(c.rule));
+    const pairs = cands.filter((c) => c.rule === 'pairShift');
     // without a planned angle-sum step, they stay occasional
-    if (!wantSum && sums.length && sums.length < cands.length && rng.bool(0.8)) cands.splice(0, cands.length, ...cands.filter((c) => !SUM_RULES.includes(c.rule)));
+    if (!wantSum && !wantRad && sums.length && sums.length < cands.length && rng.bool(0.8)) cands = cands.filter((c) => !SUM_RULES.includes(c.rule));
     // prefer moves that grow the expression, so the identity is not trivial
     const growing = cands.filter((c) => width(c.e) >= width(cur) || SUM_RULES.includes(c.rule));
     const usedSum = steps.some((s) => SUM_RULES.includes(s.rule));
-    const pick = wantSum && !usedSum && sums.length && (sumStart || rng.bool(0.7)) ? rng.pick(sums) : rng.pick(growing.length && rng.bool(0.8) ? growing : cands);
-    if (pick.via) {
-      exprs.push(pick.via);
-      steps.push({ label: pick.viaLabel!, from: pick.viaNode!, to: pick.to, rule: pick.rule });
-      exprs.push(pick.e);
-      steps.push({ label: pick.label, from: pick.from, to: pick.viaNode!, rule: pick.rule });
-    } else {
-      exprs.push(pick.e);
-      steps.push({ label: pick.label, from: pick.from, to: pick.to, rule: pick.rule });
+    const usedPair = steps.some((s) => s.rule === 'pairShift');
+    const pick =
+      wantRad && !usedPair && pairs.length
+        ? rng.pick(pairs)
+        : wantSum && !usedSum && sums.length && (sumStart || rng.bool(0.7))
+          ? rng.pick(sums)
+          : rng.pick(growing.length && rng.bool(0.8) ? growing : cands);
+    // walk order: the original node, then each intermediate form, then the rewritten node
+    let prevNode = pick.to;
+    for (const via of pick.vias) {
+      exprs.push(via.e);
+      steps.push({ label: via.label, from: via.node, to: prevNode, rule: pick.rule });
+      prevNode = via.node;
     }
+    exprs.push(pick.e);
+    steps.push({ label: pick.label, from: pick.from, to: prevNode, rule: pick.rule });
     produced.add(`${family(pick.rule)}|${key(pick.from)}`);
   }
   const first = exprs[0]!;
   const last = exprs[exprs.length - 1]!;
   if (same(first, last) || width(last) < width(first) || visibleCommonFactor(last)) return null;
   if (wantSum && !steps.some((s) => SUM_RULES.includes(s.rule))) return null;
+  if (wantRad && !steps.some((s) => s.rule === 'pairShift')) return null;
   if (level === 'hard' && !steps.some((s) => ['double', 'doubleRev', 'mulConj', 'conjExpand', 'conjCollapse', ...SUM_RULES].includes(s.rule))) return null;
   if (level === 'medium' && !steps.some((s) => ['split', 'combine', 'distribute', 'mulBy', 'cancel', 'conjExpand', 'conjCollapse', ...SUM_RULES].includes(s.rule))) return null;
   if (!equalNumerically(first, last)) throw new Error(`proof builder produced a false identity: ${key(last)} = ${key(first)}`);
