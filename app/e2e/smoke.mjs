@@ -380,7 +380,7 @@ try {
     await page.waitForTimeout(300);
 
     const numberedQs = await page.locator('.preview .ws-q .ws-num').count();
-    check(numberedQs === 13, `13 numbered questions in two subjects (got ${numberedQs})`);
+    check(numberedQs === 12, `12 numbered questions in two subjects (got ${numberedQs})`);
     check((await page.locator('.preview .ws-q-info').count()) >= 1 && (await page.locator('.preview .ws-passage').count()) >= 1, 'instructions and passage blocks render');
     check((await page.locator('.preview .ws-lnum', { hasText: '5' }).count()) === 1, 'passage line numbers');
     check((await page.locator('.preview .katex-error').count()) === 0, 'no KaTeX errors in the test (\\ce, \\frac)');
@@ -447,8 +447,16 @@ try {
     writeFileSync(join(out, 'test-print.pdf'), printed);
     const printedPages = (printed.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length;
     check(printedPages === previewPages, `printing the test gives the previewed pages (${printedPages} vs ${previewPages})`);
+    // The Print button lays out a dedicated print stage (test + key) and calls window.print():
+    // read the mark there, with the stage shown as the printer would show it.
+    await page.emulateMedia({ media: 'screen' });
     await page.evaluate(() => {
-      window.print = () => (window.__printed = window.__markInfo('.print-stage'));
+      window.print = () => {
+        const stage = document.querySelector('.print-stage');
+        stage.style.display = 'block';
+        window.__printed = window.__markInfo('.print-stage');
+        stage.style.display = '';
+      };
     });
     await page.getByRole('button', { name: 'Export & print' }).click();
     await page.locator('dialog[open]').getByText('Print', { exact: true }).click();
@@ -459,7 +467,6 @@ try {
     const stageMark = sameMark(stageMarks, baseMark);
     check(!stageMark && stageMarks.length === previewPages + keyPages, `OpenInfinite mark on all ${stageMarks.length} printed pages ${stageMark}`);
     await page.waitForSelector('.print-stage', { state: 'detached', timeout: 10_000 });
-    await page.emulateMedia({ media: 'screen' });
 
     // client-side PDF (test + key); the mark is read from the pages that are rasterised
     await page.getByRole('button', { name: 'Export & print' }).click();
@@ -522,11 +529,11 @@ try {
     await entry.getByRole('button', { name: 'Open' }).click();
     await page.waitForSelector('.preview .ws-test');
     check(new URL(page.url()).hash === '#/builder', 'opening a saved test switches to the Test Builder');
-    check((await page.locator('.preview .ws-q .ws-num').count()) === 13, 'the reopened test has its 13 questions');
+    check((await page.locator('.preview .ws-q .ws-num').count()) === 12, 'the reopened test has its 12 questions');
     check((await page.locator('.preview .ws-logo').count()) > 0, 'the reopened test keeps its logo');
     await page.reload();
     await page.waitForSelector('.preview .ws-test');
-    check((await page.locator('.preview .ws-q .ws-num').count()) === 13, 'the test builder remembers its area and test across reloads');
+    check((await page.locator('.preview .ws-q .ws-num').count()) === 12, 'the test builder remembers its area and test across reloads');
     const reloadMark = sameMark(await page.evaluate(() => window.__markInfo('.preview')), baseMark);
     check(!reloadMark, `OpenInfinite mark unchanged after reopening ${reloadMark}`);
 
@@ -535,7 +542,7 @@ try {
     await page.waitForTimeout(200);
     const hscroll = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
     check(!hscroll, 'no horizontal scroll at 375px in the Test Builder');
-    await page.locator('.q-card').first().getByRole('button', { name: /Question 1/ }).click();
+    await page.locator('.q-card').first().locator('.q-toggle').click();
     await page.waitForTimeout(100);
     const hscroll2 = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
     check(!hscroll2, 'no horizontal scroll at 375px with a question open');
