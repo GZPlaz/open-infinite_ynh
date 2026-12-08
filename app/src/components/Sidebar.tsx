@@ -1,38 +1,10 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import type { Columns, FontSize, Paper, Spacing } from '../engine/worksheet';
 import { useDispatch, useStore } from '../state/store';
+import { BrandingPanel } from './BrandingPanel';
 import { SectionCard } from './SectionCard';
+import { Panel, Segmented } from './ui';
 import { PAPER } from './worksheet/Worksheet';
-
-function Panel({ title, children, defaultOpen = true, extra }: { title: string; children: ReactNode; defaultOpen?: boolean; extra?: ReactNode }) {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <section className="panel">
-      <h2 className="panel-head">
-        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-          <span aria-hidden="true">{open ? '▾' : '▸'}</span> {title}
-        </button>
-        {extra}
-      </h2>
-      {open && <div className="panel-body">{children}</div>}
-    </section>
-  );
-}
-
-function Segmented<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
-  return (
-    <div className="field">
-      <span>{label}</span>
-      <div className="segmented" role="radiogroup" aria-label={label}>
-        {options.map(([v, text]) => (
-          <button key={String(v)} type="button" role="radio" aria-checked={value === v} className={value === v ? 'on' : ''} onClick={() => onChange(v)}>
-            {text}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 /** Seed input that applies on Enter / blur (not on every keystroke). */
 function SeedField() {
@@ -74,44 +46,12 @@ const SPACING: Array<[Spacing, string]> = [
   ['xlarge', 'XL'],
 ];
 
-export function Sidebar({ onAddTopics }: { onAddTopics: () => void }) {
+/** Columns, work space, paper, text size and footer (shared by both areas). */
+export function LayoutPanel({ defaultOpen = true }: { defaultOpen?: boolean }) {
   const { ws } = useStore();
   const dispatch = useDispatch();
-  const total = ws.sections.reduce((n, s) => n + s.problems.length, 0);
-  let first = 1;
-
   return (
-    <div className="sidebar-inner">
-      <Panel title="Worksheet">
-        <label className="field">
-          <span>Title</span>
-          <input type="text" value={ws.title} maxLength={200} onChange={(e) => dispatch({ type: 'meta', title: e.target.value })} />
-        </label>
-        <label className="field">
-          <span>Subtitle (optional)</span>
-          <input type="text" value={ws.subtitle} maxLength={200} placeholder="Teacher, class, unit…" onChange={(e) => dispatch({ type: 'meta', subtitle: e.target.value })} />
-        </label>
-        <div className="field">
-          <span>Header fields</span>
-          <div className="check-row">
-            {(
-              [
-                ['name', 'Name'],
-                ['date', 'Date'],
-                ['period', 'Period'],
-                ['score', 'Score'],
-              ] as const
-            ).map(([k, label]) => (
-              <label key={k} className="check">
-                <input type="checkbox" checked={ws.header[k]} onChange={(e) => dispatch({ type: 'header', patch: { [k]: e.target.checked } })} />
-                {label}
-              </label>
-            ))}
-          </div>
-        </div>
-      </Panel>
-
-      <Panel title="Layout">
+      <Panel title="Layout" defaultOpen={defaultOpen}>
         <Segmented<Columns>
           label="Columns"
           value={ws.layout.columns}
@@ -149,6 +89,47 @@ export function Sidebar({ onAddTopics }: { onAddTopics: () => void }) {
           Page numbers in the footer
         </label>
       </Panel>
+  );
+}
+
+export function Sidebar({ onAddTopics }: { onAddTopics: () => void }) {
+  const { ws } = useStore();
+  const dispatch = useDispatch();
+  const total = ws.sections.reduce((n, s) => n + s.problems.length, 0);
+  let first = 1;
+
+  return (
+    <div className="sidebar-inner">
+      <Panel title="Worksheet">
+        <label className="field">
+          <span>Title</span>
+          <input type="text" value={ws.title} maxLength={200} onChange={(e) => dispatch({ type: 'meta', title: e.target.value })} />
+        </label>
+        <label className="field">
+          <span>Subtitle (optional)</span>
+          <input type="text" value={ws.subtitle} maxLength={200} placeholder="Teacher, class, unit…" onChange={(e) => dispatch({ type: 'meta', subtitle: e.target.value })} />
+        </label>
+        <div className="field">
+          <span>Header fields</span>
+          <div className="check-row">
+            {(
+              [
+                ['name', 'Name'],
+                ['date', 'Date'],
+                ['period', 'Period'],
+                ['score', 'Score'],
+              ] as const
+            ).map(([k, label]) => (
+              <label key={k} className="check">
+                <input type="checkbox" checked={ws.header[k]} onChange={(e) => dispatch({ type: 'header', patch: { [k]: e.target.checked } })} />
+                {label}
+              </label>
+            ))}
+          </div>
+        </div>
+      </Panel>
+
+      <LayoutPanel />
 
       <Panel title={`Topics · ${total} problem${total === 1 ? '' : 's'}`}>
         <div className="sections">
@@ -163,6 +144,8 @@ export function Sidebar({ onAddTopics }: { onAddTopics: () => void }) {
           + Add topics
         </button>
       </Panel>
+
+      <BrandingPanel />
 
       <Panel title="Versions" defaultOpen={false}>
         <p className="hint">Every problem comes from a seed. Enter the same seed to rebuild the same worksheet, or a new one for a different version.</p>

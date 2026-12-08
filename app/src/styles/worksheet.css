@@ -1,9 +1,29 @@
 /* The paper worksheet. Always black on white, independent of the app theme. */
 
+/* Bundled (SIL OFL, see src/assets/fonts/OpenDyslexic-OFL.txt): loaded only when a page uses it, never from the network. */
+@font-face {
+  font-family: 'OpenDyslexic';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('../assets/fonts/opendyslexic-latin-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'OpenDyslexic';
+  font-style: normal;
+  font-weight: 700;
+  font-display: block;
+  src: url('../assets/fonts/opendyslexic-latin-700-normal.woff2') format('woff2');
+}
+
 .ws-doc {
   --answer: #c62828;
   --answer-soft: #8e1b1b;
-  font-family: 'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', 'Nimbus Sans', sans-serif;
+  --ws-rule: #000;
+  --ws-heading: #000;
+  --ws-sans: 'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', 'Nimbus Sans', sans-serif;
+  font-family: var(--ws-sans);
   font-size: 15px;
   line-height: 1.45;
   color: #000;
@@ -17,6 +37,28 @@
 
 .ws-font-large {
   font-size: 17px;
+}
+
+/* page style: fonts that print well and need no network */
+.ws-ff-serif {
+  font-family: Georgia, Cambria, 'Times New Roman', 'Liberation Serif', 'DejaVu Serif', Times, serif;
+}
+
+.ws-ff-rounded {
+  font-family: ui-rounded, 'SF Pro Rounded', 'Nunito', 'Quicksand', 'Varela Round', 'Arial Rounded MT Bold', 'Comic Neue', 'Trebuchet MS', 'DejaVu Sans', sans-serif;
+}
+
+.ws-ff-dyslexic {
+  font-family: 'OpenDyslexic', 'Comic Sans MS', Verdana, 'DejaVu Sans', sans-serif;
+  letter-spacing: 0.02em;
+  word-spacing: 0.1em;
+  line-height: 1.6;
+}
+
+.ws-ff-dyslexic .ws-question,
+.ws-ff-dyslexic .ws-info,
+.ws-ff-dyslexic .ws-choices {
+  font-size: 0.94em;
 }
 
 .ws-doc .katex {
@@ -92,7 +134,7 @@
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
-  border-bottom: 2px solid #000;
+  border-bottom: 2px solid var(--ws-rule);
   padding-bottom: 6px;
 }
 
@@ -102,6 +144,115 @@
   font-weight: 700;
   line-height: 1.2;
   overflow-wrap: anywhere;
+}
+
+.ws-title-small .ws-title {
+  font-size: 1.3em;
+}
+
+.ws-title-large .ws-title {
+  font-size: 1.9em;
+}
+
+.ws-title-xlarge .ws-title {
+  font-size: 2.3em;
+}
+
+.ws-title-center {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: end;
+}
+
+.ws-title-center .ws-titles {
+  text-align: center;
+  max-width: 560px;
+}
+
+.ws-title-center .ws-title-meta {
+  justify-self: end;
+}
+
+.ws-title-meta {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.ws-version {
+  font-size: 0.78em;
+  font-weight: 700;
+  border: 1.5px solid #000;
+  border-radius: 4px;
+  padding: 2px 8px;
+}
+
+.ws-total {
+  font-size: 0.9em;
+  font-weight: 600;
+}
+
+/* school name, logo and header lines */
+.ws-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+
+.ws-brand-right {
+  justify-content: space-between;
+}
+
+.ws-brand-center {
+  flex-direction: column;
+  gap: 4px;
+  text-align: center;
+}
+
+.ws-logo {
+  display: block;
+  flex: none;
+  object-fit: contain;
+}
+
+.ws-brand-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ws-org {
+  font-size: 1.12em;
+  font-weight: 700;
+  color: var(--ws-heading);
+}
+
+.ws-brand-line {
+  font-size: 0.86em;
+  color: #333;
+}
+
+/* optional page border, inside the paper margin and outside the content and footer */
+.ws-page-border {
+  position: absolute;
+  inset: 22px;
+  pointer-events: none;
+  border: 0 solid #000;
+}
+
+.ws-page-border-thin {
+  border-width: 1px;
+}
+
+.ws-page-border-thick {
+  border-width: 3px;
+}
+
+.ws-page-border-double {
+  border-width: 4px;
+  border-style: double;
 }
 
 .ws-subtitle {
@@ -229,6 +380,13 @@
   border-top: 1px solid #d5d5d5;
   font-size: 10px;
   color: #666;
+  /* The footer never follows the page style's font or spacing. */
+  font-family: var(--ws-sans);
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1.45;
+  letter-spacing: normal;
+  word-spacing: normal;
 }
 
 .ws-footer > span:first-child {
@@ -238,8 +396,25 @@
   max-width: 45%;
 }
 
+/*
+ * The OpenInfinite mark: fixed text, size, colour and place (bottom right of
+ * every page that has a footer). Page styles must never override it.
+ */
 .ws-footer-brand {
+  flex: none;
+  white-space: nowrap;
   color: #888;
+  font-family: 'Helvetica Neue', Helvetica, Arial, 'Liberation Sans', 'Nimbus Sans', sans-serif;
+  font-size: 10px;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1.45;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-transform: none;
+  text-decoration: none;
+  opacity: 1;
+  visibility: visible;
 }
 
 /* editing affordances (screen only — the export copies render without them) */
@@ -368,4 +543,261 @@
 
 .ws-workspace {
   margin-top: 6px;
+}
+
+/* ---------------------------------------------------------------- tests */
+
+.ws-test .ws-question,
+.ws-test .ws-info,
+.ws-test .ws-choice,
+.ws-test .ws-match-text,
+.ws-test .ws-section-instr {
+  white-space: pre-line;
+}
+
+.ws-test .ws-row {
+  padding-bottom: 16px;
+}
+
+.ws-section-head {
+  padding: 12px 0 10px;
+}
+
+.ws-section-gap {
+  height: 8px;
+}
+
+.ws-section-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-weight: 700;
+  font-size: 1.08em;
+  color: var(--ws-heading);
+  border-bottom: 1px solid var(--ws-rule);
+  padding-bottom: 2px;
+  margin-bottom: 4px;
+}
+
+.ws-section-points {
+  flex: none;
+  font-size: 0.82em;
+  font-weight: 600;
+  color: #333;
+}
+
+.ws-section-instr {
+  font-style: italic;
+}
+
+.ws-points {
+  float: right;
+  margin-left: 10px;
+  font-size: 0.82em;
+  color: #333;
+  white-space: nowrap;
+}
+
+.ws-choices-stack {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.ws-tf {
+  display: flex;
+  gap: 28px;
+  margin-top: 8px;
+  padding-left: 4px;
+}
+
+.ws-tf-opt {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1.5px solid transparent;
+  border-radius: 999px;
+}
+
+.ws-mode-teacher .ws-tf-correct {
+  color: var(--answer);
+  border-color: currentColor;
+  font-weight: 600;
+}
+
+.ws-lines {
+  margin-top: 6px;
+}
+
+.ws-line {
+  height: 2em;
+  border-bottom: 1px solid #777;
+}
+
+.ws-lines-key {
+  color: var(--answer);
+  padding-top: 4px;
+}
+
+.ws-answer-long {
+  font-weight: 400;
+  white-space: pre-line;
+}
+
+.ws-fill {
+  display: inline-block;
+  border-bottom: 1px solid #000;
+  min-height: 1.2em;
+  line-height: 1.2;
+  text-align: center;
+  vertical-align: baseline;
+  margin: 0 2px;
+  color: var(--answer);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ws-match {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 6px 28px;
+  margin-top: 8px;
+}
+
+.ws-match ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ws-match li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ws-match-blank {
+  flex: none;
+  display: inline-block;
+  width: 2.4em;
+  border-bottom: 1px solid #000;
+  text-align: center;
+  color: var(--answer);
+  font-weight: 700;
+}
+
+.ws-match-num {
+  flex: none;
+  font-weight: 600;
+  min-width: 1.2em;
+}
+
+.ws-match-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ws-explain {
+  margin-top: 4px;
+  font-size: 0.86em;
+  color: var(--answer-soft);
+}
+
+.ws-explain::before {
+  content: 'Explanation: ';
+  font-weight: 700;
+}
+
+.ws-image {
+  margin: 8px 0 4px;
+}
+
+.ws-image img {
+  display: block;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.ws-info-text {
+  font-size: 0.98em;
+}
+
+.ws-info-heading {
+  font-weight: 700;
+  font-size: 1.15em;
+  color: var(--ws-heading);
+}
+
+.ws-passage {
+  border: 1px solid #888;
+  border-top-width: 0;
+  border-bottom-width: 0;
+  padding: 0 14px;
+  line-height: 1.55;
+}
+
+.ws-passage-first {
+  border-top-width: 1px;
+  border-top-left-radius: 4px;
+  border-top-right-radius: 4px;
+  padding-top: 10px;
+}
+
+.ws-passage-last {
+  border-bottom-width: 1px;
+  border-bottom-left-radius: 4px;
+  border-bottom-right-radius: 4px;
+  padding-bottom: 10px;
+}
+
+.ws-row-cont {
+  padding-bottom: 0 !important;
+}
+
+.ws-passage-title {
+  font-weight: 700;
+  margin-bottom: 6px;
+  white-space: pre-line;
+}
+
+.ws-passage-numbered {
+  padding-left: 6px;
+}
+
+.ws-pline {
+  display: flex;
+  gap: 10px;
+}
+
+.ws-pline-gap {
+  height: 0.7em;
+}
+
+.ws-lnum {
+  flex: none;
+  width: 1.8em;
+  text-align: right;
+  font-size: 0.75em;
+  color: #555;
+  padding-top: 0.25em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-ptext {
+  min-width: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.ws-q-info .ws-tools,
+.ws-row-passage .ws-tools {
+  top: -12px;
+}
+
+.ws-problem > .ws-info {
+  flex: 1 1 auto;
+  min-width: 0;
 }

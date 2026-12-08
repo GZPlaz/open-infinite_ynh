@@ -1,4 +1,6 @@
 import katex from 'katex';
+// Chemistry (\ce{H2O}, \ce{2H2 + O2 -> 2H2O}) and units (\pu{9.8 m/s^2}); registers itself with KaTeX.
+import 'katex/contrib/mhchem';
 import { memo, useMemo } from 'react';
 import { hasTable, parseBlocks, parseRich } from '../engine/richtext';
 

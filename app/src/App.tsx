@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { duplicateQuestion } from './engine/test';
 import type { ProblemInstance, Section } from './engine/worksheet';
+import { BuilderSidebar, type FocusRequest } from './components/builder/BuilderSidebar';
 import { ExportDialog, type RenderJob } from './components/ExportDialog';
 import { LibraryDialog } from './components/LibraryDialog';
 import { ProblemEditor } from './components/ProblemEditor';
@@ -7,7 +9,12 @@ import { RenderStage } from './components/RenderStage';
 import { Sidebar } from './components/Sidebar';
 import { TopicPicker } from './components/TopicPicker';
 import { PAPER, WorksheetDocument, type ProblemActions } from './components/worksheet/Worksheet';
-import { useDispatch, useStore } from './state/store';
+import { areaFromHash, areaHash, useDispatch, useStore, type Area } from './state/store';
+
+const AREAS: Array<{ id: Area; label: string; short: string }> = [
+  { id: 'generator', label: 'Worksheet Generator', short: 'Generator' },
+  { id: 'builder', label: 'Test Builder', short: 'Test Builder' },
+];
 
 interface Toast {
   id: number;
@@ -57,7 +64,7 @@ function Preview({ actions }: { actions: ProblemActions }) {
 }
 
 export function App() {
-  const { ws, view, past, future } = useStore();
+  const { ws, view, past, future, area } = useStore();
   const dispatch = useDispatch();
   const { toasts, push, dismiss } = useToasts();
   const [picker, setPicker] = useState(false);
@@ -66,8 +73,10 @@ export function App() {
   const [editing, setEditing] = useState<{ section: Section; problem: ProblemInstance } | null>(null);
   const [job, setJob] = useState<RenderJob | null>(null);
   const [tab, setTab] = useState<'build' | 'preview'>('build');
+  const [focus, setFocus] = useState<FocusRequest | null>(null);
+  const builder = area === 'builder';
 
-  const actions = useMemo<ProblemActions>(
+  const generatorActions = useMemo<ProblemActions>(
     () => ({
       regenerate: (s, p) => dispatch({ type: 'regenerateProblem', sectionId: s.id, uid: p.uid }),
       edit: (section, problem) => setEditing({ section, problem }),
@@ -76,6 +85,40 @@ export function App() {
     }),
     [dispatch],
   );
+
+  const builderActions = useMemo<ProblemActions>(
+    () => ({
+      edit: (_s, p) => {
+        setFocus({ uid: p.uid, nonce: Date.now() });
+        setTab('build');
+      },
+      remove: (s, p) => {
+        dispatch({ type: 'deleteQuestion', sectionId: s.id, uid: p.uid });
+        push('Deleted.', true);
+      },
+      move: (s, from, to) => {
+        const p = s.problems[from];
+        if (p) dispatch({ type: 'moveQuestion', sectionId: s.id, uid: p.uid, index: to });
+      },
+      duplicate: (s, p) => dispatch({ type: 'addQuestion', sectionId: s.id, question: duplicateQuestion(p), afterUid: p.uid }),
+    }),
+    [dispatch, push],
+  );
+  const actions = builder ? builderActions : generatorActions;
+
+  // Deep links (#/builder, #/generator) and the back button switch areas; the hash follows the area.
+  useEffect(() => {
+    const onHash = () => {
+      const a = areaFromHash(location.hash);
+      if (a) dispatch({ type: 'setArea', area: a });
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [dispatch]);
+  useEffect(() => {
+    if (areaFromHash(location.hash) !== area) history.replaceState(null, '', areaHash(area));
+    document.title = builder ? 'OpenInfinite — Test Builder' : 'OpenInfinite — Math Worksheet Generator';
+  }, [area, builder]);
 
   const regenerateAll = () => {
     const edited = ws.sections.some((s) => s.problems.some((p) => p.edited));
@@ -130,6 +173,16 @@ export function App() {
             Open<b>Infinite</b>
           </span>
         </div>
+        <nav className="area-switch" aria-label="Area">
+          {AREAS.map((a) => (
+            <a key={a.id} href={areaHash(a.id)} className={`area-link${area === a.id ? ' on' : ''}`} aria-current={area === a.id ? 'page' : undefined}>
+              <span className="area-long">{a.label}</span>
+              <span className="area-short" aria-hidden="true">
+                {a.short}
+              </span>
+            </a>
+          ))}
+        </nav>
         <div className="topbar-group" role="radiogroup" aria-label="View">
           <button type="button" role="radio" aria-checked={!teacher} className={`toggle${!teacher ? ' on' : ''}`} onClick={() => dispatch({ type: 'view', patch: { mode: 'student' } })}>
             Student
@@ -140,13 +193,15 @@ export function App() {
         </div>
         <label className={`check topbar-check${teacher ? '' : ' is-disabled'}`}>
           <input type="checkbox" checked={view.showSteps} disabled={!teacher} onChange={(e) => dispatch({ type: 'view', patch: { showSteps: e.target.checked } })} />
-          Worked solutions
+          {builder ? 'Explanations' : 'Worked solutions'}
         </label>
         <span className="spacer" />
         <div className="topbar-group">
-          <button type="button" className="btn" onClick={regenerateAll} title="Replace every problem with a new one (new seed)">
-            ⟳ Regenerate all
-          </button>
+          {!builder && (
+            <button type="button" className="btn" onClick={regenerateAll} title="Replace every problem with a new one (new seed)">
+              ⟳ Regenerate all
+            </button>
+          )}
           <button type="button" className="icon-btn" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!past.length} onClick={() => dispatch({ type: 'undo' })}>
             ↶
           </button>
@@ -156,7 +211,7 @@ export function App() {
         </div>
         <div className="topbar-group">
           <button type="button" className="btn" onClick={() => setLibrary(true)}>
-            My worksheets
+            {builder ? 'My tests' : 'My worksheets'}
           </button>
           <button type="button" className="btn btn-primary" onClick={() => setExporting(true)} disabled={job !== null}>
             Export &amp; print
@@ -173,9 +228,9 @@ export function App() {
         </button>
       </nav>
 
-      <main className={`workspace tab-${tab}`}>
-        <aside className="sidebar" aria-label="Worksheet settings">
-          <Sidebar onAddTopics={() => setPicker(true)} />
+      <main className={`workspace tab-${tab}${builder ? ' area-builder' : ''}`}>
+        <aside className="sidebar" aria-label={builder ? 'Test editor' : 'Worksheet settings'}>
+          {builder ? <BuilderSidebar key="builder" focus={focus} notify={push} /> : <Sidebar key="generator" onAddTopics={() => setPicker(true)} />}
         </aside>
         <Preview actions={actions} />
       </main>

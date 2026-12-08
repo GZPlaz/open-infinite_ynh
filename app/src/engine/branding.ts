@@ -59,7 +59,10 @@ export const PAGE_BORDERS: ReadonlyArray<[PageBorder, string]> = [
 
 /** Limits for embedded images (characters of the data URL). */
 export const LOGO_MAX_CHARS = 300_000;
-export const IMAGE_MAX_CHARS = 1_200_000;
+export const IMAGE_MAX_CHARS = 800_000;
+/** Upload targets (the import caps above leave headroom for files from elsewhere). */
+export const LOGO_UPLOAD_CHARS = 200_000;
+export const IMAGE_UPLOAD_CHARS = 450_000;
 
 export const MAX_HEADER_LINES = 3;
 

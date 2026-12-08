@@ -30,6 +30,7 @@ const FORMATS: Array<{ id: ExportFormat; label: string; help: string }> = [
 
 export function ExportDialog({ open, onClose, onRender }: { open: boolean; onClose: () => void; onRender: (job: RenderJob) => void }) {
   const { ws, view } = useStore();
+  const test = ws.kind === 'test';
   const [format, setFormat] = useState<ExportFormat>('pdf');
   const [content, setContent] = useState<ExportContent>('both');
   const [steps, setSteps] = useState(view.showSteps);
@@ -71,8 +72,8 @@ export function ExportDialog({ open, onClose, onRender }: { open: boolean; onClo
           <label key={f.id} className={`radio-card${format === f.id ? ' is-on' : ''}`}>
             <input type="radio" name="format" checked={format === f.id} onChange={() => setFormat(f.id)} />
             <span>
-              <span className="radio-title">{f.label}</span>
-              <span className="radio-help">{f.help}</span>
+              <span className="radio-title">{test && f.id === 'json' ? 'Test file (.json)' : f.label}</span>
+              <span className="radio-help">{test ? f.help.replace('worksheet', 'test') : f.help}</span>
             </span>
           </label>
         ))}
@@ -83,7 +84,7 @@ export function ExportDialog({ open, onClose, onRender }: { open: boolean; onClo
             <legend>Include</legend>
             {(
               [
-                ['worksheet', 'Worksheet'],
+                ['worksheet', test ? 'Test' : 'Worksheet'],
                 ['key', 'Answer key'],
                 ['both', 'Both'],
               ] as const
@@ -97,7 +98,7 @@ export function ExportDialog({ open, onClose, onRender }: { open: boolean; onClo
           {content !== 'worksheet' && (
             <label className="check">
               <input type="checkbox" checked={steps} onChange={(e) => setSteps(e.target.checked)} />
-              Show worked solutions in the answer key
+              {test ? 'Show explanations in the answer key' : 'Show worked solutions in the answer key'}
             </label>
           )}
         </>

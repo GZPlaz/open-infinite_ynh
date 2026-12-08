@@ -13,3 +13,4 @@ Everything is computed in the browser of whoever uses it: problem generation, wo
 - Print with exact page breaks, or export PDF, LaTeX (with TikZ figures) and JSON
 - Worksheets are saved in the browser; nothing is stored on the server
 - Works offline once loaded
+- Test Builder: type your own questions (multiple choice, true/false, short answer, fill in the blank, matching, essay, reading passages) for Math, English, Science (with chemical equations) or Social Studies, and print the test with its answer key; school name, logo, colours and fonts can be set for both tests and worksheets

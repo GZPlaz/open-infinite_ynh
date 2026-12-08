@@ -1,6 +1,6 @@
 # OpenInfinite
 
-An open-source, self-hostable generator of printable math worksheets with answer keys and worked solutions. It covers the same ground as Kuta Software's Infinite series: Pre-Algebra, Algebra 1 & 2, Geometry, Precalculus and Calculus.
+An open-source, self-hostable generator of printable math worksheets with answer keys and worked solutions. It covers the same ground as Kuta Software's Infinite series: Pre-Algebra, Algebra 1 & 2, Geometry, Precalculus and Calculus. A second area, the **Test Builder**, turns questions you type yourself (math, English, science or social studies) into a printable test with an answer key.
 
 Everything happens **in the browser**: problem generation, step-by-step solutions, figures, page layout and PDF export. The server only hands out static files, so a Raspberry Pi running nginx is plenty. This repository is also a ready-to-install **YunoHost package**.
 
@@ -16,7 +16,9 @@ Everything happens **in the browser**: problem generation, step-by-step solution
 | **Editing** | Regenerate everything (new seed) or a single problem; reorder by drag-and-drop or ↑/↓; edit any question, answer, choice or solution step by hand (LaTeX between `$…$`); delete; undo/redo. |
 | **Answer key** | One click between the student sheet and the key: answers in red, the correct choice circled, optional worked solutions, solved graphs/figures (number lines, transformed triangles). |
 | **Export** | Browser printing with exact page breaks and no UI chrome; client-side **PDF** (jsPDF + html2canvas); **LaTeX** (.tex with TikZ figures, compiles with pdflatex); **JSON** worksheet files. |
-| **Storage** | Autosave plus a "My worksheets" library in the browser (localStorage). JSON files move worksheets between devices. Nothing is stored on the server. |
+| **Test Builder** | A second area (header switch, or `#/builder`) for hand-written tests: multiple choice, true/false, short answer, fill in the blank, matching, essay, and unnumbered instructions/headings/reading passages. Points, images, answer explanations, sections, Versions A–D. Subject presets for Math, English Language Arts, Science (chemistry via mhchem) and Social Studies. See below. |
+| **Page style** | In both areas: school name, logo, header lines, accent colour, font (sans, serif, friendly, or the bundled dyslexia-friendly OpenDyslexic), title size and alignment, page border and footer text. Saved with each document, and as your default for new ones. |
+| **Storage** | Autosave (one current document per area) plus a library of worksheets and tests in the browser (localStorage). JSON files move them between devices. Nothing is stored on the server. |
 | **Offline** | A service worker caches the app shell, so it keeps working without a network once loaded. |
 
 ### Topics
@@ -132,6 +134,31 @@ Grouped by subject and category, as in the topic picker. Generated with `npx vit
 
 <!-- 349 topics in total -->
 
+## Test Builder
+
+Switch to **Test Builder** in the header (or open `…/#/builder`) to write your own test. It uses the same pages, print layout, PDF, LaTeX and JSON export, library and undo/redo as the worksheet generator, so a test prints exactly as well as a worksheet.
+
+| Question type | Student sheet | Answer key |
+| --- | --- | --- |
+| Multiple choice | 2–6 lettered choices (optionally shuffled; "All of the above" stays last) | the correct letter circled |
+| True / False | True and False | the right one circled |
+| Short answer | 0–30 answer lines | the answer on the lines |
+| Fill in the blank | `[[answer]]` (also inside `$…$`) or `___` becomes a line | the answers written on the lines |
+| Matching | numbered prompts with a blank, lettered answers (shuffled; extra answers allowed) | the letters filled in |
+| Essay | 1–30 ruled lines | your sample answer or rubric, or "Answers will vary." |
+| Text / passage | instructions, a heading, or a boxed reading passage with optional line numbers | the same |
+
+Every question can carry points (printed with a total in the header and per section), an image (downscaled and embedded in the document, with alt text) and an explanation for the key. Math is typed as LaTeX between dollar signs, e.g. `$\frac{1}{2}$`, with a symbol palette that inserts fractions, roots, exponents, Greek letters, `≤ ≥ ≠`, π and more at the cursor. The subject picker sets the palette, question templates and defaults:
+
+- **Math:** LaTeX palette; templates for show-your-work, word and graph questions.
+- **English Language Arts:** reading passages with line numbers, vocabulary matching, essay prompts, grammar fill-ins; quotation marks and dashes instead of math symbols.
+- **Science:** chemical formulas and equations with KaTeX's mhchem (`$\ce{2H2 + O2 -> 2H2O}$`), units (`$\pu{9.8 m/s^2}$`), scientific notation, sub/superscripts; templates for balancing equations, unit conversions, data tables and labelled diagrams. The LaTeX export adds `\usepackage[version=4]{mhchem}` when needed.
+- **Social Studies / History:** primary-source passages, timeline and key-term matching, map questions (with an uploaded map image).
+
+Any question type works in any subject. **Versions** B–D shuffle the answer choices and (optionally) the question order, keeping passages above their questions, each with its own key.
+
+The page footer always ends with the "Made with OpenInfinite" mark, in the same place and style whatever the page style; custom footer text goes on the left and never overlaps it.
+
 ## How it works
 
 ```
@@ -142,6 +169,8 @@ app/src/engine/          pure TypeScript, no DOM: runs in browsers and in the te
   polynomial.ts, radical.ts, tex.ts
   diagram.ts             figures as primitives → SVG on screen, TikZ in LaTeX
   worksheet.ts           sections, seeds, deduplication, multiple-choice assembly
+  test.ts, subjects.ts   test builder: question types, versions, subject presets and palettes
+  branding.ts            page style (school, logo, colours, fonts) and its contrast rules
   topics/<subject>/*.ts  topic generators; every `export const x = defineTopic(...)` is picked up automatically
   topics/packs/*.ts      curriculum order of the topic picker (optional: unlisted topics are appended)
   export/                JSON and LaTeX
@@ -190,7 +219,8 @@ Answer keys are the product, so they are tested end to end against the *rendered
 - `tests/evaluator.ts` is a small evaluator for the LaTeX subset the generators emit (fractions, radicals, powers, `±`, trig, `e`, `ln`, absolute values, complex numbers).
 - `tests/verify.ts` checks every problem kind independently. Solutions are substituted back into the question. Factorisations and simplifications are compared numerically at sample points. Derivatives are checked by numeric differentiation and integrals by Simpson's rule. Areas come from the shoelace formula on the figure's vertices. Transformations are re-applied with rotation matrices.
 - `tests/fuzz/<pack>.test.ts` (one file per topic pack, run in parallel) fuzzes **every topic × difficulty × option variant** (120 seeds each by default; `FUZZ_SEEDS=600 npm test` for a deep run). It also renders every question, answer, step and distractor with KaTeX (any parse error fails the test), checks that multiple-choice options are distinct, and rejects formatting slips such as `+ -3`, `1x`, `x^{1}` or `· -2`.
-- `e2e/smoke.mjs` drives the production build in headless Chromium: it adds all topics, paginates, edits, drags and drops, undoes, prints, exports PDF/LaTeX/JSON, re-imports, reloads, and checks the phone layout.
+- `e2e/smoke.mjs` drives the production build in headless Chromium: it adds all topics, paginates, edits, drags and drops, undoes, prints, exports PDF/LaTeX/JSON, re-imports, reloads, and checks the phone layout. It then builds a test in the Test Builder (every question type in Math and Science, with chemistry), brands it, prints and exports it, saves and reopens it from the library, and checks that the OpenInfinite footer mark is unchanged in the preview, in print and in the PDF. `E2E_QUICK=1 npm run e2e` skips the slow add-every-topic part.
+- `tests/builder.test.ts` covers the test model, versions, JSON sanitising and migration of older files, the LaTeX export of every question type, page styles, and the footer mark.
 
 The LaTeX export has also been compiled with pdflatex for every topic, difficulty and format.
 

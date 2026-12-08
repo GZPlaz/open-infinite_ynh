@@ -1,12 +1,27 @@
 /** Saving and loading worksheets as JSON (also the format of the local template library). */
+import { IMAGE_MAX_CHARS, sanitizeBranding, sanitizeImage } from '../branding';
 import { getTopic } from '../topics';
 import { DIFFICULTIES } from '../types';
 import type { Diagram } from '../diagram';
-import { emptyWorksheet, MAX_PROBLEMS_PER_SECTION, type ProblemInstance, type Section, type Worksheet } from '../worksheet';
+import { clampPoints, createTestSection, CUSTOM_TOPIC, defaultTestSettings, MAX_LINES, MAX_PAIRS, MAX_TEST_ITEMS_PER_SECTION, normalizeQuestion } from '../test';
+import {
+  emptyWorksheet,
+  MAX_PROBLEMS_PER_SECTION,
+  type ImageSize,
+  type InfoStyle,
+  type ProblemInstance,
+  type QuestionType,
+  type Section,
+  type TestSettings,
+  type Worksheet,
+} from '../worksheet';
 
 export function worksheetToJson(ws: Worksheet): string {
-  return JSON.stringify(ws, null, 2);
+  return JSON.stringify(ws, (k, v) => (k === 'matchOrder' ? undefined : v), 2);
 }
+
+/** Longest rich-text field accepted from a file (a long reading passage fits easily). */
+const MAX_TEXT = 20_000;
 
 export class WorksheetFormatError extends Error {}
 
@@ -47,6 +62,53 @@ function sanitizeProblem(p: Record<string, unknown>): ProblemInstance {
   return out;
 }
 
+const QUESTION_TYPES: readonly QuestionType[] = ['mc', 'tf', 'short', 'fill', 'match', 'essay', 'info'];
+const INFO_STYLES: readonly InfoStyle[] = ['text', 'heading', 'passage'];
+const IMAGE_SIZES: readonly ImageSize[] = ['small', 'medium', 'large', 'full'];
+
+/** A hand-written test question: only known fields, bounded sizes, consistent per type. */
+function sanitizeQuestion(p: Record<string, unknown>): ProblemInstance {
+  const type = QUESTION_TYPES.find((t) => t === p.type) ?? 'short';
+  const text = (x: unknown) => str(x).slice(0, MAX_TEXT);
+  const out: ProblemInstance = {
+    uid: str(p.uid).slice(0, 40) || Math.random().toString(36).slice(2),
+    seed: typeof p.seed === 'number' && Number.isFinite(p.seed) ? p.seed >>> 0 : 0,
+    type,
+    question: text(p.question),
+    answer: text(p.answer),
+  };
+  const choices = strings(p.choices);
+  if (choices) out.choices = choices.slice(0, 6).map((c) => c.slice(0, 2000));
+  if (typeof p.correct === 'number' && Number.isInteger(p.correct)) out.correct = p.correct;
+  if (typeof p.points === 'number') out.points = clampPoints(p.points);
+  if (typeof p.lines === 'number' && Number.isFinite(p.lines)) out.lines = Math.max(0, Math.min(MAX_LINES, Math.round(p.lines)));
+  if (typeof p.explanation === 'string' && p.explanation) out.explanation = text(p.explanation);
+  if (Array.isArray(p.pairs))
+    out.pairs = p.pairs
+      .filter(isObj)
+      .slice(0, MAX_PAIRS)
+      .map((x) => ({ left: str(x.left).slice(0, 2000), right: str(x.right).slice(0, 2000) }));
+  if (typeof p.shuffle === 'boolean') out.shuffle = p.shuffle;
+  const infoStyle = INFO_STYLES.find((s) => s === p.infoStyle);
+  if (infoStyle) out.infoStyle = infoStyle;
+  if (typeof p.title === 'string' && p.title) out.title = p.title.slice(0, 300);
+  if (p.lineNumbers === true) out.lineNumbers = true;
+  const image = sanitizeImage(p.image, IMAGE_MAX_CHARS);
+  if (image && isObj(p.image)) out.image = { ...image, alt: str(p.image.alt).slice(0, 300), size: IMAGE_SIZES.find((s) => s === (p.image as Record<string, unknown>).size) ?? 'medium' };
+  return normalizeQuestion(out);
+}
+
+function sanitizeTestSettings(x: unknown): TestSettings {
+  const d = defaultTestSettings();
+  if (!isObj(x)) return d;
+  return {
+    subject: (['math', 'ela', 'science', 'social'] as const).find((s) => s === x.subject) ?? d.subject,
+    showPoints: x.showPoints !== false,
+    version: (['A', 'B', 'C', 'D'] as const).find((v) => v === x.version) ?? 'A',
+    shuffleQuestions: x.shuffleQuestions !== false,
+  };
+}
+
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 const str = (x: unknown, fallback = ''): string => (typeof x === 'string' ? x : fallback);
 
@@ -67,8 +129,10 @@ export function worksheetFromJson(text: string): { worksheet: Worksheet; warning
   const base = emptyWorksheet(typeof raw.seed === 'number' ? raw.seed >>> 0 : undefined);
   const header = isObj(raw.header) ? raw.header : {};
   const layout = isObj(raw.layout) ? raw.layout : {};
+  const kind = raw.kind === 'test' ? 'test' : 'generator';
   const ws: Worksheet = {
     ...base,
+    kind,
     title: str(raw.title, base.title).slice(0, 200),
     subtitle: str(raw.subtitle).slice(0, 200),
     header: {
@@ -84,11 +148,28 @@ export function worksheetFromJson(text: string): { worksheet: Worksheet; warning
       fontSize: (['small', 'normal', 'large'] as const).find((s) => s === layout.fontSize) ?? 'normal',
       footer: layout.footer !== false,
     },
+    // Files from before page styles existed get the classic look.
+    branding: sanitizeBranding(raw.branding),
     sections: [],
   };
+  if (kind === 'test') ws.test = sanitizeTestSettings(raw.test);
   const sections = Array.isArray(raw.sections) ? raw.sections : [];
   for (const s of sections) {
     if (!isObj(s)) continue;
+    if (kind === 'test') {
+      const problems = (Array.isArray(s.problems) ? s.problems : []).filter(isObj).slice(0, MAX_TEST_ITEMS_PER_SECTION).map(sanitizeQuestion);
+      ws.sections.push(
+        createTestSection({
+          id: str(s.id).slice(0, 40) || Math.random().toString(36).slice(2),
+          topicId: CUSTOM_TOPIC,
+          title: str(s.title).slice(0, 200),
+          instruction: str(s.instruction).slice(0, 1000),
+          count: problems.length,
+          problems,
+        }),
+      );
+      continue;
+    }
     const topic = getTopic(str(s.topicId));
     if (!topic) {
       warnings.push(`Skipped a section with an unknown topic (“${str(s.topicId, '?')}”).`);

@@ -162,7 +162,6 @@ export function createTestSection(partial: Partial<Section> = {}): Section {
   return {
     id: uid(),
     topicId: CUSTOM_TOPIC,
-    count: 0,
     difficulty: 'medium',
     format: 'free',
     options: {},
@@ -171,6 +170,7 @@ export function createTestSection(partial: Partial<Section> = {}): Section {
     title: '',
     ...partial,
     problems: partial.problems ?? [],
+    count: partial.problems?.length ?? 0,
   };
 }
 
@@ -200,6 +200,7 @@ export function starterTest(branding: Branding = defaultBranding()): Worksheet {
   const partA: Section = {
     ...a,
     title: 'Part A — Multiple choice',
+    count: 2,
     problems: [
       newQuestion('mc', 'math', { question: 'What is $\\frac{1}{2} + \\frac{1}{4}$?', choices: ['$\\frac{2}{6}$', '$\\frac{3}{4}$', '$\\frac{1}{8}$', '$\\frac{2}{4}$'], correct: 1, explanation: 'Rewrite $\\frac{1}{2}$ as $\\frac{2}{4}$, then add: $\\frac{2}{4} + \\frac{1}{4} = \\frac{3}{4}$.' }),
       newQuestion('tf', 'math', { question: 'The square root of $49$ is $7$.', correct: 0 }),
